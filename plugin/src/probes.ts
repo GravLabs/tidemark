@@ -6,7 +6,7 @@ import type { Dropped, Entry, Kind, Parsed, Probe, RestoreMap } from './types'
 const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
 
 /** Pull a JSON object out of bare JSON, a code fence, or surrounding prose. */
-function extractJson(text: string): string | null {
+export function extractJson(text: string): string | null {
   const trimmed = text.trim()
   const tryParse = (candidate: string): boolean => {
     try {
