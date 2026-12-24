@@ -19,11 +19,38 @@ export function extractJson(text: string): string | null {
   if (tryParse(trimmed)) return trimmed
   const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
   if (fence && tryParse(fence[1])) return fence[1].trim()
-  const start = trimmed.indexOf('{')
-  const end = trimmed.lastIndexOf('}')
-  if (start >= 0 && end > start) {
-    const candidate = trimmed.slice(start, end + 1)
-    if (tryParse(candidate)) return candidate
+  const balanced = balancedObject(trimmed)
+  if (balanced !== null && tryParse(balanced)) return balanced
+  return null
+}
+
+/** The first balanced { ... } object in text, respecting strings and escapes. */
+function balancedObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (c === '\\' && inString) {
+      escaped = true
+      continue
+    }
+    if (c === '"') {
+      inString = !inString
+      continue
+    }
+    if (inString) continue
+    if (c === '{') depth++
+    else if (c === '}') {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
   }
   return null
 }
@@ -104,7 +131,8 @@ export function parseMap(text: string): Parsed<RestoreMap> {
 export function validateProbes(map: RestoreMap, conversation: string): { kept: Probe[]; dropped: Dropped[] } {
   const kept: Probe[] = []
   const dropped: Dropped[] = []
-  const exactTexts = map.probes.filter((p) => p.grade === 'exact').map((p) => p.expected)
+  // No question may contain any probe's answer, its own included (review F2).
+  const allExpected = map.probes.map((p) => p.expected)
 
   const valid: Probe[] = []
   for (const probe of map.probes) {
@@ -120,8 +148,8 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
       dropped.push({ id: probe.id, reason: 'expected text not found in the conversation' })
       continue
     }
-    if (exactTexts.some((expected) => probe.question.includes(expected))) {
-      dropped.push({ id: probe.id, reason: 'question gives away an exact answer' })
+    if (allExpected.some((expected) => probe.question.includes(expected))) {
+      dropped.push({ id: probe.id, reason: 'question gives away an answer' })
       continue
     }
     valid.push(probe)
@@ -168,7 +196,8 @@ export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<strin
   if (!Array.isArray(parsed.answers)) return { ok: false, error: 'answers must be an array' }
 
   const known = new Set(probes.map((p) => p.id))
-  const answers: Record<string, string> = {}
+  // Null prototype so ids like 'toString' or '__proto__' behave like any other key (review F1).
+  const answers: Record<string, string> = Object.create(null)
   for (let i = 0; i < parsed.answers.length; i++) {
     const value = parsed.answers[i]
     if (!isObject(value)) return { ok: false, error: `answer ${i} is not an object` }
@@ -179,7 +208,7 @@ export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<strin
     if (known.has(id)) answers[id] = answer
   }
   for (const probe of probes) {
-    if (!(probe.id in answers)) answers[probe.id] = 'not known'
+    if (!Object.hasOwn(answers, probe.id)) answers[probe.id] = 'not known'
   }
   return { ok: true, value: answers }
 }
