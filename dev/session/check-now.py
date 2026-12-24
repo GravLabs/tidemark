@@ -61,8 +61,18 @@ else:
     if 'SHIP-THE-PLUGIN' in note_text:
         problems.append('the restore note holds an item that was not lost')
 
+# The result line appears before the person's next prompt.
+with open(os.path.join(manifest['state'], 'debug.log')) as fh:
+    debug = fh.read().splitlines()
+kept_idx = next((i for i, line in enumerate(debug) if '$.ui.log: TIDEMARK: kept' in line), None)
+next_prompt_idx = next((i for i, line in enumerate(debug) if 'PROMPT-THREE' in line and 'API REQUEST' in line), None)
+if kept_idx is None:
+    problems.append('no result line was logged')
+elif next_prompt_idx is not None and kept_idx > next_prompt_idx:
+    problems.append('the result line came after the next prompt')
+
 if problems:
     print('check-now: FAIL: ' + '; '.join(problems))
     sys.exit(1)
-print('check-now: PASS: receipt below 100 and RESTORED, note holds only the lost item, summary clean')
+print('check-now: PASS: receipt below 100 and RESTORED, note holds only the lost item, summary clean, result line before the next prompt')
 sys.exit(0)

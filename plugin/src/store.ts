@@ -5,7 +5,7 @@ import type { Grade, Probe, RestoreMap, Score } from './types'
 
 export type Receipt = {
   n: number
-  status: 'RESTORED' | 'PARTIAL' | 'UNMEASURED'
+  status: 'KEPT' | 'RESTORED' | 'PARTIAL' | 'UNCHECKED' | 'UNMEASURED'
   score: Score
   grades: Grade[]
   answers: Record<string, string>
@@ -14,11 +14,17 @@ export type Receipt = {
   usage: { before: number | null; after: number | null; quizInput: number | null }
   timings: { preparedMs: number | null; compactedMs: number | null; quizMs: number | null }
   dropped: { id: string; reason: string }[]
+  /** Tools ran between the compaction and the quiz. */
+  late: boolean
 }
 
-/** The folder one cycle's files live in, under the plugin's own data folder. */
-export function recordDir(dataDir: string, projectName: string, sessionId: string, n: number): string {
-  return [dataDir, projectName, sessionId, String(n)].join('/')
+/**
+ * The folder one cycle's files live in, under the plugin's own data folder.
+ * Named after the cycle's start time, not its number: the number restarts at
+ * 1 on a reload and would overwrite older records.
+ */
+export function recordDir(dataDir: string, projectName: string, sessionId: string, folder: string): string {
+  return [dataDir, projectName, sessionId, folder].join('/')
 }
 
 /** One line of scores.jsonl. */
@@ -33,6 +39,7 @@ export function scoreLine(receipt: Receipt): string {
     missed: receipt.score.missed,
     model: receipt.versions.model,
     claudeCode: receipt.versions.claudeCode,
+    late: receipt.late,
     tokensBefore: receipt.usage.before,
     tokensAfter: receipt.usage.after,
   })

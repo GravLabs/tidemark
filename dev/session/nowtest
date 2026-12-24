@@ -47,10 +47,11 @@ $S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.j
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one run 2"
 $S wait-log "PROMPT-ONE" || fail "prompt one run 2 never reached the API"
 $S say "/tidemark now" || fail "tidemark now run 2"
+cp /tmp/tidemark-session-run.json /tmp/nowtest-run2.json
 sleep 1
 $S type "a draft typed during prepare" || fail "draft"
 sleep 4
-python3 "$HERE/check-draft.py" || fail "run 2 checks"
+python3 "$HERE/check-draft.py" /tmp/nowtest-run2.json || fail "run 2 checks"
 echo "nowtest run 2: PASS"
 $S stop || fail "stop after run 2"
 
