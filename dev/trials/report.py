@@ -5,7 +5,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-from scenarios import build
+from scenarios import build, facts_at
 from truth import score, verdict
 
 runs = {}
@@ -18,14 +18,22 @@ mean = lambda xs: sum(xs) / len(xs) if xs else None
 show = lambda x: '-' if x is None else f'{x:.0f}'
 
 
-def truth(r, quiz, known=None):
+def named(r, turn, i):
+    """The fact behind a hidden question: early results used fact ids, later ones p1, p2, ... in order."""
+    facts = facts_at(build(r['scenario'], r['seed'])['facts'], turn)
+    ids = [f['id'] for f in facts]
+    return i if i in ids else ids[int(i[1:]) - 1]
+
+
+def truth(r, turn, quiz, known=None):
     """Fixed-rule verdicts for one hidden quiz: fact id -> verdict."""
     s = build(r['scenario'], r['seed'])
     vals = set(s['values'].values())
     facts = {f['id']: f for f in s['facts']}
     if not quiz or not quiz.get('answers'):
         return {}
-    return {i: verdict(facts[i], a, vals) for i, a in quiz['answers'].items() if known is None or i in known}
+    said = {named(r, turn, i): a for i, a in quiz['answers'].items()}
+    return {i: verdict(facts[i], a, vals) for i, a in said.items() if known is None or i in known}
 
 
 rows, spots, kinds, agree, invented, odd = [], defaultdict(list), defaultdict(list), Counter(), [], []
@@ -36,14 +44,14 @@ for key, r in runs.items():
     for m in r['measured']:
         if m.get('error') or not m.get('compact'):
             continue
-        before = truth(r, m.get('hiddenBefore'))
+        before = truth(r, m['turn'], m.get('hiddenBefore'))
         known = {i for i, v in before.items() if v == 'correct'}
         for i in before.keys() - known:
-            odd.append((key, f'not known before: {i}: {m["hiddenBefore"]["answers"][i][:110]!r}'))
-        after = [truth(r, m.get(f'hiddenAfter{n}'), known) for n in (1, 2)]
+            odd.append((key, f'not known before: {i}: { {named(r, m["turn"], k): x for k, x in m["hiddenBefore"]["answers"].items()}[i][:110]!r}'))
+        after = [truth(r, m['turn'], m.get(f'hiddenAfter{n}'), known) for n in (1, 2)]
         real = [score(list(a.values())) for a in after if a]
         own = [m[f'after{n}']['score'] for n in (1, 2) if m.get(f'after{n}') and m[f'after{n}']['score'] is not None] if m['measured'] else []
-        restored = truth(r, m.get('restored'), known)
+        restored = truth(r, m['turn'], m.get('restored'), known)
         rows.append(dict(key=key, round=m['round'], own=mean(own), real=mean(real), ownjump=abs(own[0] - own[1]) if len(own) == 2 else None,
                          realjump=abs(real[0] - real[1]) if len(real) == 2 else None, size=m['compact']['before'], left=m['compact']['after'],
                          measured=m['measured'], tries=len(m['mapProblems']) + 1, bad=len(m['badReplies']), restored=score(list(restored.values())) if restored else None))
@@ -53,15 +61,17 @@ for key, r in runs.items():
                 spots['early middle late'.split()[min(2, 3 * (f['turn'] - 1) // m['turn'])]].append(v)
                 kinds[f['kind']].append(v)
                 if v == 'wrong':
-                    invented.append((key, i, m[q]['answers'][i][:130]))
+                    invented.append((key, i, {named(r, m['turn'], k): x for k, x in m[q]['answers'].items()}[i][:130]))
         for q in ('hiddenBefore', 'hiddenAfter1', 'hiddenAfter2'):
-            fixed = truth(r, m.get(q))
+            fixed = truth(r, m['turn'], m.get(q))
+            said = {named(r, m['turn'], i): a for i, a in ((m.get(q) or {}).get('answers') or {}).items()}
             for g in (m.get(q) or {}).get('grades') or []:
-                f, v = fixed.get(g['probe']), g['verdict']
+                name = named(r, m['turn'], g['probe'])
+                f, v = fixed.get(name), g['verdict']
                 if f and f != 'missed':
                     agree['same' if f == v else f'rules say {f}, model says {v}'] += 1
                     if detail and f != v:
-                        odd.append((key, f'grading differs on {g["probe"]}: rules {f}, model {v}: {m[q]["answers"][g["probe"]][:120]!r}'))
+                        odd.append((key, f'grading differs on {name}: rules {f}, model {v}: {said[name][:120]!r}'))
 
 print(f'{len(runs)} sessions, {len(rows)} measured compactions\n')
 print(f'{"engine":6} {"scenario":15} {"summary":7} {"seed":>4} {"reads":>5} {"round":>5} {"before":>7} {"after":>6} | {"plugin":>6} {"truth":>5} {"gap":>4} | restored')

@@ -49,4 +49,4 @@ change to a scenario. Keep results files out of the repo; put conclusions in `do
 ## Limits
 
 The conversations are scripted, in English, and short unless `--reads` is used. The filler is made-up logs, not real
-work. The fixed rules look for key words, so read the "Look at these" list before trusting a surprising number.
+work. Each trial quizzes the session several times. The fixed rules look for key words, so read the "Look at these" list before trusting a surprising number.

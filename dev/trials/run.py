@@ -143,11 +143,17 @@ class Session:
     def close(self, keep):
         self.tmux('kill-server')
         if not keep:
-            shutil.rmtree(self.root, ignore_errors=True)
+            # Claude Code can still write for a moment while it shuts down.
+            for _ in range(20):
+                shutil.rmtree(self.root, ignore_errors=True)
+                time.sleep(.5)
+                if not os.path.exists(self.root):
+                    break
 
 
 def hidden(facts):
-    return [dict(id=f['id'], entry=f['id'], kind=f['kind'], grade='model', question=f['question'], expected=f['expected']) for f in facts]
+    # Numbered like the plugin's own probes: Sonnet copies the ids in the prompt's example (p1, p2) when ours differ.
+    return [dict(id=f'p{i + 1}', entry=f['id'], kind=f['kind'], grade='model', question=f['question'], expected=f['expected']) for i, f in enumerate(facts)]
 
 
 def play(engine, name, seed, summary, reads, rounds, restore, keep, commit):
