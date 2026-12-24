@@ -1,0 +1,126 @@
+// One measured compaction, with the plugin's real questions and grading, plus hidden questions it never sees.
+// run.py copies this folder, puts the plugin's src/ beside it and replaces @OUT@.
+import type { Register } from 'claude-code'
+import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
+import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline } from '../src/grade'
+import { gapNote } from '../src/restore'
+
+const OUT = '@OUT@'
+let rec: any = {}
+
+async function save($: any): Promise<void> {
+  await $.fs.write(OUT + '/round-' + rec.round + '.json', JSON.stringify(rec, null, 1))
+}
+
+async function fork($: any, tag: string, prompt: string): Promise<string> {
+  const start = await $.clock.now()
+  const r: any = await $.model.fork({ prompt })
+  const u = r.usage ?? {}
+  const input = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+  rec.calls.push({ tag, ok: r.isAnswered, reason: r.reason, input, cached: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0, ms: (await $.clock.now()) - start, text: r.text })
+  await save($)
+  return r.isAnswered ? r.text : ''
+}
+
+// Two tries, as the plugin does.
+async function ask($: any, tag: string, probes: any[]): Promise<any> {
+  for (let i = 0; i < 2; i++) {
+    const a: any = parseAnswers(await fork($, tag, quizPrompt(probes)), probes)
+    if (a.ok) return { ...a.value }
+    rec.badReplies.push(tag + ': ' + a.error)
+  }
+  return null
+}
+
+async function grade($: any, tag: string, probes: any[], answers: any): Promise<any> {
+  const grades: any[] = []
+  const items: any[] = []
+  for (const p of probes) {
+    if (isNotKnown(answers[p.id])) grades.push({ probe: p.id, verdict: 'missed' })
+    else if (p.grade === 'exact') grades.push(gradeExact(p, answers[p.id]))
+    else items.push({ id: p.id, question: p.question, expected: p.expected, answer: answers[p.id] })
+  }
+  if (items.length === 0) return grades
+  for (let i = 0; i < 2; i++) {
+    const r: any = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) })
+    const g: any = parseGrades(r.isAnswered ? r.text : '', items.map(x => x.id))
+    if (g.ok) return [...grades, ...g.value]
+    rec.badReplies.push('grader ' + tag + ': ' + g.error)
+  }
+  return null
+}
+
+async function quiz($: any, tag: string, probes: any[]): Promise<any> {
+  const answers = await ask($, tag, probes)
+  const grades = answers && (await grade($, tag, probes, answers))
+  rec[tag] = { answers, grades, score: grades ? score(grades).score : null }
+  await save($)
+  return rec[tag]
+}
+
+async function measure($: any, cfg: any): Promise<void> {
+  rec.model = await $.session.model()
+  const talk = JSON.stringify(await $.session.messages({ as: 'api' }))
+  let kept: any[] = []
+  let problem: string | undefined
+  for (let i = 0; i < 2 && !rec.map; i++) {
+    const m: any = parseMap(await fork($, 'map', mapPrompt(problem)))
+    if (!m.ok) { problem = 'The first reply did not parse: ' + m.error + '. Send the whole map again as JSON only.'; rec.mapProblems.push(m.error); continue }
+    const v = validateProbes(m.value, talk)
+    rec.dropped.push(...v.dropped)
+    if (!hasRequired(v.kept)) { problem = 'The first reply left out a goal probe, a next_step probe, or had fewer than 4 usable probes. Send the whole map again as JSON only.'; rec.mapProblems.push('kept ' + v.kept.map(p => p.kind).join(',')); continue }
+    rec.map = m.value
+    kept = v.kept
+  }
+  if (rec.map) {
+    const b = await quiz($, 'before', kept)
+    kept = b.grades ? dropFailedBaseline(kept, b.grades) : []
+  }
+  rec.kept = kept.map(p => p.id)
+  rec.measured = hasRequired(kept)
+  await quiz($, 'hiddenBefore', cfg.hidden)
+  const c: any = await $.session.compact(cfg.instructions ? { instructions: cfg.instructions } : { instructions: 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.' })
+  if (c.skip) throw new Error('compaction skipped: ' + c.skip)
+  rec.compact = { before: c.tokensBefore, after: c.tokensAfter, summary: c.messages[0]?.text, kept: c.messages.length - 1 }
+  await save($)
+  for (const n of [1, 2]) {
+    if (rec.measured) await quiz($, 'after' + n, kept)
+    await quiz($, 'hiddenAfter' + n, cfg.hidden)
+  }
+  const grades = rec.after1?.grades
+  if (cfg.restore && grades && grades.some((g: any) => g.verdict !== 'correct')) {
+    rec.note = gapNote(rec.map, grades, '(not saved in this trial)')
+    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: rec.note }] } })
+  }
+}
+
+async function go($: any, round: string): Promise<void> {
+  const cfg = JSON.parse(await $.fs.read(OUT + '/ask-' + round + '.json'))
+  rec = { round, calls: [], badReplies: [], mapProblems: [], dropped: [] }
+  try {
+    if (cfg.only) await quiz($, 'hiddenRestored', cfg.hidden)
+    else await measure($, cfg)
+  } catch (x) {
+    rec.error = String(x)
+  }
+  rec.done = true
+  await save($)
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'trial', description: 'Run one score trial' })
+    await $.fs.write(OUT + '/ready', 'yes')
+    return next(e)
+  })
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) await $.fs.write(OUT + '/turn', String(await $.clock.now()) + ' ' + e.reason)
+    return r
+  })
+  on('command.run', { command: 'trial' }, async ($, e) => {
+    const round = e.args.trim()
+    void $.clock.sleep(800).then(() => go($, round))
+    return { text: 'trial ' + round + ' started' }
+  })
+}
