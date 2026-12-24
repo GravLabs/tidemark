@@ -1,0 +1,215 @@
+// Map and probes: the prompts, the parsing and the validation. Pure: no API,
+// no I/O. See docs/design.md, "Map and probe format".
+
+import type { Dropped, Entry, Kind, Parsed, Probe, RestoreMap } from './types'
+
+const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
+
+/** Pull a JSON object out of bare JSON, a code fence, or surrounding prose. */
+function extractJson(text: string): string | null {
+  const trimmed = text.trim()
+  const tryParse = (candidate: string): boolean => {
+    try {
+      JSON.parse(candidate)
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (tryParse(trimmed)) return trimmed
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
+  if (fence && tryParse(fence[1])) return fence[1].trim()
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    const candidate = trimmed.slice(start, end + 1)
+    if (tryParse(candidate)) return candidate
+  }
+  return null
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseEntry(value: unknown, index: number): Parsed<Entry> {
+  if (!isObject(value)) return { ok: false, error: `entry ${index} is not an object` }
+  const { id, kind, text, pointer } = value
+  if (typeof id !== 'string' || id === '') return { ok: false, error: `entry ${index} has no id` }
+  if (typeof kind !== 'string' || !KINDS.includes(kind as Kind)) {
+    return { ok: false, error: `entry "${id}" has unknown kind ${JSON.stringify(kind)}` }
+  }
+  if (typeof text !== 'string' || text === '') return { ok: false, error: `entry "${id}" has no text` }
+  if (pointer !== undefined && typeof pointer !== 'string') {
+    return { ok: false, error: `entry "${id}" has a non-string pointer` }
+  }
+  const entry: Entry = { id, kind: kind as Kind, text }
+  if (typeof pointer === 'string') entry.pointer = pointer
+  return { ok: true, value: entry }
+}
+
+function parseProbe(value: unknown, index: number): Parsed<Probe> {
+  if (!isObject(value)) return { ok: false, error: `probe ${index} is not an object` }
+  const { id, entry, kind, grade, question, expected } = value
+  if (typeof id !== 'string' || id === '') return { ok: false, error: `probe ${index} has no id` }
+  if (typeof entry !== 'string' || entry === '') return { ok: false, error: `probe "${id}" has no entry` }
+  if (typeof kind !== 'string' || !KINDS.includes(kind as Kind)) {
+    return { ok: false, error: `probe "${id}" has unknown kind ${JSON.stringify(kind)}` }
+  }
+  if (grade !== 'exact' && grade !== 'model') {
+    return { ok: false, error: `probe "${id}" has grade ${JSON.stringify(grade)}; use "exact" or "model"` }
+  }
+  if (typeof question !== 'string') return { ok: false, error: `probe "${id}" has no question` }
+  if (typeof expected !== 'string') return { ok: false, error: `probe "${id}" has no expected answer` }
+  return { ok: true, value: { id, entry, kind: kind as Kind, grade, question, expected } }
+}
+
+export function parseMap(text: string): Parsed<RestoreMap> {
+  const json = extractJson(text)
+  if (json === null) return { ok: false, error: 'no JSON object found in the response' }
+  const parsed: unknown = JSON.parse(json)
+  if (!isObject(parsed)) return { ok: false, error: 'expected a JSON object' }
+  if (!Array.isArray(parsed.entries)) return { ok: false, error: 'entries must be an array' }
+  if (!Array.isArray(parsed.probes)) return { ok: false, error: 'probes must be an array' }
+
+  const entries: Entry[] = []
+  const seenEntries = new Set<string>()
+  for (let i = 0; i < parsed.entries.length; i++) {
+    const result = parseEntry(parsed.entries[i], i)
+    if (!result.ok) return result
+    if (seenEntries.has(result.value.id)) {
+      return { ok: false, error: `duplicate entry id "${result.value.id}"` }
+    }
+    seenEntries.add(result.value.id)
+    entries.push(result.value)
+  }
+
+  const probes: Probe[] = []
+  const seenProbes = new Set<string>()
+  for (let i = 0; i < parsed.probes.length; i++) {
+    const result = parseProbe(parsed.probes[i], i)
+    if (!result.ok) return result
+    const probe = result.value
+    if (seenProbes.has(probe.id)) return { ok: false, error: `duplicate probe id "${probe.id}"` }
+    seenProbes.add(probe.id)
+    if (!seenEntries.has(probe.entry)) {
+      return { ok: false, error: `probe "${probe.id}" names missing entry "${probe.entry}"` }
+    }
+    probes.push(probe)
+  }
+
+  return { ok: true, value: { entries, probes } }
+}
+
+export function validateProbes(map: RestoreMap, conversation: string): { kept: Probe[]; dropped: Dropped[] } {
+  const kept: Probe[] = []
+  const dropped: Dropped[] = []
+  const exactTexts = map.probes.filter((p) => p.grade === 'exact').map((p) => p.expected)
+
+  const valid: Probe[] = []
+  for (const probe of map.probes) {
+    if (probe.question.trim() === '') {
+      dropped.push({ id: probe.id, reason: 'empty question' })
+      continue
+    }
+    if (probe.expected.trim() === '') {
+      dropped.push({ id: probe.id, reason: 'empty expected answer' })
+      continue
+    }
+    if (probe.grade === 'exact' && !conversation.includes(probe.expected)) {
+      dropped.push({ id: probe.id, reason: 'expected text not found in the conversation' })
+      continue
+    }
+    if (exactTexts.some((expected) => probe.question.includes(expected))) {
+      dropped.push({ id: probe.id, reason: 'question gives away an exact answer' })
+      continue
+    }
+    valid.push(probe)
+  }
+
+  // At most the first 8, never cutting goal or next_step to make room.
+  const isRequired = (p: Probe) => p.kind === 'goal' || p.kind === 'next_step'
+  let chosen = valid
+  if (valid.length > 8) {
+    chosen = valid.slice(0, 8)
+    for (const probe of valid.slice(8)) {
+      if (!isRequired(probe)) continue
+      let idx = -1
+      for (let i = chosen.length - 1; i >= 0; i--) {
+        if (!isRequired(chosen[i])) {
+          idx = i
+          break
+        }
+      }
+      if (idx >= 0) chosen[idx] = probe
+    }
+  }
+  const chosenIds = new Set(chosen.map((p) => p.id))
+  for (const probe of valid) {
+    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: 'over the 8-probe cap' })
+  }
+  kept.push(...chosen)
+  return { kept, dropped }
+}
+
+export function hasRequired(probes: Probe[]): boolean {
+  return (
+    probes.length >= 4 &&
+    probes.some((p) => p.kind === 'goal') &&
+    probes.some((p) => p.kind === 'next_step')
+  )
+}
+
+export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<string, string>> {
+  const json = extractJson(text)
+  if (json === null) return { ok: false, error: 'no JSON object found in the response' }
+  const parsed: unknown = JSON.parse(json)
+  if (!isObject(parsed)) return { ok: false, error: 'expected a JSON object' }
+  if (!Array.isArray(parsed.answers)) return { ok: false, error: 'answers must be an array' }
+
+  const known = new Set(probes.map((p) => p.id))
+  const answers: Record<string, string> = {}
+  for (let i = 0; i < parsed.answers.length; i++) {
+    const value = parsed.answers[i]
+    if (!isObject(value)) return { ok: false, error: `answer ${i} is not an object` }
+    const { id, answer } = value
+    if (typeof id !== 'string' || typeof answer !== 'string') {
+      return { ok: false, error: `answer ${i} needs a string id and a string answer` }
+    }
+    if (known.has(id)) answers[id] = answer
+  }
+  for (const probe of probes) {
+    if (!(probe.id in answers)) answers[probe.id] = 'not known'
+  }
+  return { ok: true, value: answers }
+}
+
+export function mapPrompt(): string {
+  return [
+    'Read this conversation and write a restore map as JSON only, no prose, no tools are available.',
+    'The JSON must have exactly two keys:',
+    '- "entries": a list of short entries that point to sources instead of copying them.',
+    '  Each entry: { "id": string, "kind": one of "goal", "decision", "ruled_out", "next_step",',
+    '  "reference", "open_question", "text": string, "pointer"?: string }.',
+    '  The pointer is a file path with line range, or an id, where the entry came from.',
+    '- "probes": 5 to 8 questions, one per entry, each { "id": string, "entry": the entry id it tests,',
+    '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
+    'Rules:',
+    '- A "goal" and a "next_step" probe are required; use the other kinds when the conversation has them.',
+    '- Grade "exact" only for paths and ids, and copy the expected value word for word from the conversation.',
+    '- No question may contain or give away another probe\'s answer.',
+    '- Nothing may be answerable from CLAUDE.md, which survives compaction anyway.',
+    '- The expected answer is what the session should say after reading the conversation, not a summary of it.',
+  ].join('\n')
+}
+
+export function quizPrompt(probes: Probe[]): string {
+  const lines = probes.map((p) => `- ${p.id}: ${p.question}`)
+  return [
+    'Answer each probe below about this conversation, from what the conversation says.',
+    'Reply with JSON only, in the form { "answers": [ { "id": "p1", "answer": "..." } ] }.',
+    'No tools are available. Answer exactly "not known" rather than guess.',
+    'Probes:',
+    ...lines,
+  ].join('\n')
+}
