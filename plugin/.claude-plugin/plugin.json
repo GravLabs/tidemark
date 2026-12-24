@@ -1,0 +1,5 @@
+{
+  "name": "tidemark",
+  "version": "0.0.1",
+  "description": "Measures what a session still knows after compaction and restores only what was lost."
+}
