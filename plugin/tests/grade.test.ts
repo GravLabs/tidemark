@@ -159,9 +159,15 @@ test('dropFailedBaseline keeps only probes graded correct', () => {
 
 // ---- isStaleQuiz ----
 
-test('isStaleQuiz is true when the quiz input is nearer the pre-compaction size', () => {
-  expect(isStaleQuiz(900, 1000, 400)).toBe(true)
-  expect(isStaleQuiz(390, 1000, 400)).toBe(false)
+test('isStaleQuiz is true when the quiz used at least 95% of the baseline quiz', () => {
+  expect(isStaleQuiz(1000, 1000)).toBe(true)
+  expect(isStaleQuiz(950, 1000)).toBe(true)
+  expect(isStaleQuiz(949, 1000)).toBe(false)
+  expect(isStaleQuiz(400, 1000)).toBe(false)
+})
+
+test('isStaleQuiz is false when the baseline is unknown', () => {
+  expect(isStaleQuiz(1000, null)).toBe(false)
 })
 
 // ---- injection ----
@@ -194,6 +200,4 @@ test('two grades for one id fail (point 2)', () => {
   if (!r.ok) expect(r.error).toContain('p1')
 })
 
-test('a tie in isStaleQuiz is stale (point 3)', () => {
-  expect(isStaleQuiz(700, 1000, 400)).toBe(true)
-})
+

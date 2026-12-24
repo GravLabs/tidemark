@@ -105,7 +105,12 @@ export function dropFailedBaseline(probes: Probe[], grades: Grade[]): Probe[] {
   return probes.filter((p) => correct.has(p.id))
 }
 
-/** True when the quiz's input size is nearer to the size before than after the compaction. A tie is stale: we cannot tell. */
-export function isStaleQuiz(quizInputTokens: number, before: number, after: number): boolean {
-  return Math.abs(quizInputTokens - before) <= Math.abs(quizInputTokens - after)
+/**
+ * True when the quiz used at least 95% of the baseline quiz's input tokens:
+ * comparing forks with forks, because tools and system text inflate the
+ * post-compaction size and make a before/after comparison cry wolf.
+ */
+export function isStaleQuiz(quizInputTokens: number, baselineTokens: number | null): boolean {
+  if (baselineTokens === null) return false
+  return quizInputTokens >= 0.95 * baselineTokens
 }

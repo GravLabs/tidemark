@@ -15,6 +15,8 @@ const COMPACT_INSTRUCTIONS =
   'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
 const PREPARE_BUDGET_MS = 90000
 const POLL_MS = 200
+const STALE_FRACTION = 0.95
+const STALE_LIMIT = 2
 
 type Cycle = {
   n: number
@@ -22,6 +24,7 @@ type Cycle = {
   kept: Probe[]
   dropped: { id: string; reason: string }[]
   baseline: Grade[] | null
+  baselineTokens: number | null
   before: number | null
   after: number | null
   startedAt: number
@@ -32,6 +35,7 @@ type Cycle = {
   grades: Grade[] | null
   audit: { status: 'RESTORED' | 'PARTIAL'; missing: string[] } | null
   measured: boolean
+  stale: number
 }
 
 let S: InternalState = initialState()
@@ -42,13 +46,23 @@ let dataDir: string | null = null
 let lastScore: number | null = null
 let pendingQuiz = false
 let lastQuiet = ''
+// True while the session.compact hook runs: a quiz action is deferred to the
+// first turn that follows, because a fork inside the hook sees the old
+// conversation.
+let inHook = false
 
 // ---- small readers ----
 
 async function fillOf($: any): Promise<number | null> {
   try {
-    const usage = await $.session.usage()
-    return usage.context?.percent ?? null
+    const usage = await $.session.usage({ breakdown: 'summary' })
+    const context = usage.context
+    const tokens = context?.apiUsage?.input_tokens ?? null
+    const threshold = context?.autoCompactThreshold ?? null
+    if (tokens === null || threshold === null || threshold <= 0) return null
+    // A percentage of the auto-compaction point, capped just below the
+    // trigger until the automatic trigger is built.
+    return Math.min((tokens / threshold) * 100, S.trigger - 0.001)
   } catch {
     return null
   }
@@ -78,6 +92,11 @@ async function feedQuiet($: any): Promise<void> {
   await run($, step(S, { type: 'quiet', idle: q.idle, draftEmpty: q.draftEmpty }))
 }
 
+function totalTokens(usage: any): number {
+  if (!usage) return 0
+  return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+}
+
 // ---- the action executor ----
 
 async function run($: any, result: { state: InternalState; actions: Action[] }): Promise<void> {
@@ -91,28 +110,36 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
     } else if (action.type === 'compact') await doCompact($)
     else if (action.type === 'letRun') {
       /* the compaction already under way continues; nothing to do */
-    } else if (action.type === 'quiz') await doQuiz($)
-    else if (action.type === 'restore') await doRestore($)
+    } else if (action.type === 'quiz') {
+      if (inHook) pendingQuiz = true
+      else await doQuiz($)
+    } else if (action.type === 'restore') await doRestore($)
     else if (action.type === 'audit') await doAudit($)
-    else if (action.type === 'record') await doRecord($)
+    else if (action.type === 'record') {
+      await doRecord($)
+      // Nothing else sends recorded: the cycle must close even if the write
+      // failed, or the machine stays in COOL for good.
+      await run($, step(S, { type: 'recorded', trigger: S.trigger }))
+    }
   }
 }
 
 // ---- prepare ----
 
-async function forkText($: any, prompt: string): Promise<string> {
+async function forkAsk($: any, prompt: string): Promise<{ text: string; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await $.model.fork({ prompt, signal: abort?.signal })
-    if (r.isAnswered) return r.text
+    const r = await $.model.fork({ prompt }, { signal: abort?.signal })
+    if (r.isAnswered) return { text: r.text, tokens: totalTokens(r.usage) }
   }
-  return ''
+  return null
 }
 
-async function forkAnswers($: any, probes: Probe[]): Promise<Record<string, string> | null> {
+async function forkAnswers($: any, probes: Probe[]): Promise<{ answers: Record<string, string>; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await $.model.fork({ prompt: quizPrompt(probes), signal: abort?.signal })
-    const a = parseAnswers(r.isAnswered ? r.text : '', probes)
-    if (a.ok) return a.value
+    const r = await forkAsk($, quizPrompt(probes))
+    if (r === null) continue
+    const a = parseAnswers(r.text, probes)
+    if (a.ok) return { answers: a.value, tokens: r.tokens }
   }
   return null
 }
@@ -129,10 +156,14 @@ async function gradeAll($: any, probes: Probe[], answers: Record<string, string>
   }
   let grades = fixed
   if (items.length > 0) {
-    const r = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) })
-    const g = parseGrades(r.isAnswered ? r.text : '', items.map((i) => i.id))
-    if (!g.ok) return null
-    grades = [...fixed, ...g.value]
+    let parsed: Grade[] | null = null
+    for (let attempt = 0; attempt < 2 && parsed === null; attempt++) {
+      const r = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) }, { signal: abort?.signal })
+      const g = parseGrades(r.isAnswered ? r.text : '', items.map((i) => i.id))
+      if (g.ok) parsed = g.value
+    }
+    if (parsed === null) return null
+    grades = [...fixed, ...parsed]
   }
   return grades
 }
@@ -148,54 +179,61 @@ async function watchDraft($: any, my: number): Promise<void> {
 async function doPrepare($: any): Promise<void> {
   cycleNo += 1
   const my = cycleNo
-  cycle = {
-    n: my, map: null, kept: [], dropped: [], baseline: null, before: null, after: null,
+  const mine: Cycle = {
+    n: my, map: null, kept: [], dropped: [], baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
-    answers: {}, grades: null, audit: null, measured: false,
+    answers: {}, grades: null, audit: null, measured: false, stale: 0,
   }
+  cycle = mine
   abort = new AbortController()
   void watchDraft($, my)
 
-  // The one retry serves both a reply that does not parse and a set that
-  // fails hasRequired; the problem text names what was wrong.
-  let map: RestoreMap | null = null
-  let validated: { kept: Probe[]; dropped: { id: string; reason: string }[] } | null = null
-  let problem: string | undefined
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const parsed = parseMap(await forkText($, mapPrompt(problem)))
-    if (!parsed.ok) {
-      problem = 'The first reply did not parse: ' + parsed.error + '. Send the whole map again as JSON only.'
-      continue
+  try {
+    // The one retry serves both a reply that does not parse and a set that
+    // fails hasRequired; the problem text names what was wrong.
+    let map: RestoreMap | null = null
+    let validated: { kept: Probe[]; dropped: { id: string; reason: string }[] } | null = null
+    let problem: string | undefined
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const reply = await forkAsk($, mapPrompt(problem))
+      const parsed = reply === null ? { ok: false as const, error: 'no reply' } : parseMap(reply.text)
+      if (!parsed.ok) {
+        problem = 'The first reply did not parse: ' + parsed.error + '. Send the whole map again as JSON only.'
+        continue
+      }
+      const conversation = JSON.stringify(await $.session.messages({ as: 'api' }))
+      const v = validateProbes(parsed.value, conversation)
+      if (!hasRequired(v.kept)) {
+        const kinds = new Set(v.kept.map((p) => p.kind))
+        const missing = !kinds.has('goal') ? 'no goal probe' : !kinds.has('next_step') ? 'no next_step probe' : null
+        const reason = missing ?? 'only ' + v.kept.length + ' probes, fewer than 4'
+        problem = 'The first reply left out ' + reason + '. Send the whole map again as JSON only.'
+        continue
+      }
+      map = parsed.value
+      validated = v
+      break
     }
-    const conversation = JSON.stringify(await $.session.messages({ as: 'api' }))
-    const v = validateProbes(parsed.value, conversation)
-    if (!hasRequired(v.kept)) {
-      const kinds = new Set(v.kept.map((p) => p.kind))
-      const missing = !kinds.has('goal') ? 'no goal probe' : !kinds.has('next_step') ? 'no next_step probe' : null
-      const reason = missing ?? 'only ' + v.kept.length + ' probes, fewer than 4'
-      problem = 'The first reply left out ' + reason + '. Send the whole map again as JSON only.'
-      continue
-    }
-    map = parsed.value
-    validated = v
-    break
-  }
-  if (map === null || validated === null || cycleNo !== my) return finishPrepared($, my, false)
-  cycle.map = map
-  cycle.kept = validated.kept
-  cycle.dropped = validated.dropped
+    if (map === null || validated === null || cycle !== mine) return finishPrepared($, my, false)
+    cycle.map = map
+    cycle.kept = validated.kept
+    cycle.dropped = validated.dropped
 
-  const baseline = await forkAnswers($, validated.kept)
-  if (baseline === null || cycleNo !== my) return finishPrepared($, my, false)
-  cycle.answers = baseline
-  const grades = await gradeAll($, validated.kept, baseline)
-  if (grades === null || cycleNo !== my) return finishPrepared($, my, false)
-  cycle.baseline = grades
-  const kept = dropFailedBaseline(validated.kept, grades)
-  cycle.kept = kept
-  cycle.measured = hasRequired(kept)
-  cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
-  return finishPrepared($, my, cycle.measured)
+    const baseline = await forkAnswers($, validated.kept)
+    if (baseline === null || cycle !== mine) return finishPrepared($, my, false)
+    cycle.answers = baseline.answers
+    cycle.baselineTokens = baseline.tokens
+    const grades = await gradeAll($, validated.kept, baseline.answers)
+    if (grades === null || cycle !== mine) return finishPrepared($, my, false)
+    cycle.baseline = grades
+    const kept = dropFailedBaseline(validated.kept, grades)
+    cycle.kept = kept
+    cycle.measured = hasRequired(kept)
+    cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
+    return finishPrepared($, my, cycle.measured)
+  } catch {
+    return finishPrepared($, my, false)
+  }
 }
 
 async function finishPrepared($: any, my: number, ok: boolean): Promise<void> {
@@ -206,71 +244,95 @@ async function finishPrepared($: any, my: number, ok: boolean): Promise<void> {
 // ---- compact, quiz, restore, audit ----
 
 async function doCompact($: any): Promise<void> {
+  const mine = cycle
   const started = await $.clock.now()
-  const result = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
-  if (cycle) {
-    cycle.compactedMs = (await $.clock.now()) - started
-    if (!('skip' in result)) {
-      cycle.before = result.tokensBefore ?? null
-      cycle.after = result.tokensAfter ?? null
+  try {
+    const result = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+    if (mine && cycle === mine) {
+      mine.compactedMs = (await $.clock.now()) - started
+      if (!('skip' in result)) {
+        mine.before = result.tokensBefore ?? null
+        mine.after = result.tokensAfter ?? null
+      }
     }
+    await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
+  } catch {
+    await run($, step(S, { type: 'compacted', ok: false }))
   }
-  await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
 }
 
 async function doQuiz($: any): Promise<void> {
-  if (!cycle) return
-  const probes = cycle.kept
+  const mine = cycle
+  if (mine === null) return
+  const probes = mine.kept
   const started = await $.clock.now()
-  const reply = await $.model.fork({ prompt: quizPrompt(probes), signal: abort?.signal })
-  const usage = reply.usage
-  const total = usage
-    ? (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
-    : 0
-  if (isStaleQuiz(total, cycle.before ?? total, cycle.after ?? total - 1)) {
-    pendingQuiz = true
-    return
+  try {
+    const reply = await forkAsk($, quizPrompt(probes))
+    if (reply === null || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    // Compare forks with forks: the quiz is stale when it used at least the
+    // baseline quiz's input tokens, because tools and system text inflate the
+    // post-compaction size.
+    if (isStaleQuiz(reply.tokens, mine.baselineTokens)) {
+      mine.stale += 1
+      if (mine.stale >= STALE_LIMIT) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+      pendingQuiz = true
+      return
+    }
+    const answers = parseAnswers(reply.text, probes)
+    if (!answers.ok || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    const grades = await gradeAll($, probes, answers.value)
+    if (grades === null || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    mine.answers = answers.value
+    mine.grades = grades
+    mine.quizMs = (await $.clock.now()) - started
+    const lost = grades.filter((g) => g.verdict !== 'correct').length
+    await run($, step(S, { type: 'quizGraded', ok: true, lost }))
+  } catch {
+    await run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
   }
-  const answers = parseAnswers(reply.isAnswered ? reply.text : '', probes)
-  if (!answers.ok) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
-  const grades = await gradeAll($, probes, answers.value)
-  if (grades === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
-  cycle.answers = answers.value
-  cycle.grades = grades
-  cycle.quizMs = (await $.clock.now()) - started
-  const lost = grades.filter((g) => g.verdict !== 'correct').length
-  await run($, step(S, { type: 'quizGraded', ok: true, lost }))
 }
 
 async function doRestore($: any): Promise<void> {
-  if (!cycle || !cycle.map) return run($, step(S, { type: 'restoreAdded', ok: false }))
-  const dir = await cycleDir($)
-  const note = gapNote(cycle.map, cycle.grades ?? [], dir + '/map.json')
-  const redacted = await $.session.redact(note)
-  const lost = (cycle.grades ?? []).filter((g) => g.verdict !== 'correct')
-  // A "system" notice is never read by the model; the note must ride the next
-  // turn, so it goes in as a user row, appended without starting a turn.
-  const result = await $.session.append({
-    message: {
-      type: 'user',
-      name: 'tidemark.restore',
-      content: [{ type: 'text', text: redacted }],
-      data: { n: cycle.n, lost: lost.map((g) => g.probe) },
-    },
-  })
-  await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
+  const mine = cycle
+  if (mine === null || mine.map === null) return run($, step(S, { type: 'restoreAdded', ok: false }))
+  try {
+    const dir = await cycleDir($)
+    const note = gapNote(mine.map, mine.grades ?? [], dir + '/map.json')
+    const redacted = await $.session.redact(note)
+    if (cycle !== mine) return
+    const lost = (mine.grades ?? []).filter((g) => g.verdict !== 'correct')
+    // A "system" notice is never read by the model; the note must ride the
+    // next turn, so it goes in as a user row, appended without starting one.
+    const result = await $.session.append({
+      message: {
+        type: 'user',
+        name: 'tidemark.restore',
+        content: [{ type: 'text', text: redacted }],
+        data: { n: mine.n, lost: lost.map((g) => g.probe) },
+      },
+    })
+    await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
+  } catch {
+    await run($, step(S, { type: 'restoreAdded', ok: false }))
+  }
 }
 
 async function doAudit($: any): Promise<void> {
-  if (!cycle) return
-  const lost = (cycle.grades ?? [])
-    .filter((g) => g.verdict !== 'correct')
-    .map((g) => cycle!.kept.find((p) => p.id === g.probe))
-    .filter((p): p is Probe => p !== undefined)
-  const answers = await forkAnswers($, lost)
-  const grades = answers === null ? [] : (await gradeAll($, lost, answers)) ?? []
-  cycle.audit = auditOutcome(lost, grades)
-  await run($, step(S, { type: 'audited' }))
+  const mine = cycle
+  if (mine === null) return
+  try {
+    const lost = (mine.grades ?? [])
+      .filter((g) => g.verdict !== 'correct')
+      .map((g) => mine.kept.find((p) => p.id === g.probe))
+      .filter((p): p is Probe => p !== undefined)
+    const answers = await forkAnswers($, lost)
+    const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers)) ?? []
+    if (cycle !== mine) return
+    mine.audit = auditOutcome(lost, grades)
+    await run($, step(S, { type: 'audited' }))
+  } catch {
+    await run($, step(S, { type: 'audited' }))
+  }
 }
 
 // ---- record ----
@@ -283,48 +345,55 @@ async function cycleDir($: any): Promise<string> {
 }
 
 async function doRecord($: any): Promise<void> {
-  if (!cycle) return
-  const dir = await cycleDir($)
-  const version = await $.session.version()
-  const model = await $.session.model()
-  const grades = cycle.grades ?? []
-  const sc = score(grades)
-  const lost = grades.filter((g) => g.verdict !== 'correct').length
-  const status = cycle.audit ? cycle.audit.status : cycle.measured ? 'RESTORED' : 'UNMEASURED'
-  const receipt: Receipt = {
-    n: cycle.n,
-    status,
-    score: sc,
-    grades,
-    answers: cycle.answers,
-    audit: cycle.audit,
-    versions: { claudeCode: version.version, model },
-    usage: { before: cycle.before, after: cycle.after, quizInput: null },
-    timings: { preparedMs: cycle.preparedMs, compactedMs: cycle.compactedMs, quizMs: cycle.quizMs },
-    dropped: cycle.dropped,
-  }
-  const files = recordFiles(cycle.map ?? { entries: [], probes: [] }, cycle.kept, receipt)
-  await $.fs.write(dir + '/map.json', await $.session.redact(files.mapJson))
-  await $.fs.write(dir + '/probes.json', await $.session.redact(files.probesJson))
-  await $.fs.write(dir + '/receipt.json', await $.session.redact(files.receiptJson))
-  const scoresPath = dir.split('/').slice(0, -2).join('/') + '/scores.jsonl'
-  let prior = ''
+  const mine = cycle
+  if (mine === null) return
   try {
-    prior = await $.fs.read(scoresPath)
+    const dir = await cycleDir($)
+    const version = await $.session.version()
+    const model = await $.session.model()
+    const grades = mine.grades ?? []
+    const sc = score(grades)
+    const lost = grades.filter((g) => g.verdict !== 'correct').length
+    const status = mine.audit ? mine.audit.status : mine.measured ? 'RESTORED' : 'UNMEASURED'
+    const receipt: Receipt = {
+      n: mine.n,
+      status,
+      score: sc,
+      grades,
+      answers: mine.answers,
+      audit: mine.audit,
+      versions: { claudeCode: version.version, model },
+      usage: { before: mine.before, after: mine.after, quizInput: null },
+      timings: { preparedMs: mine.preparedMs, compactedMs: mine.compactedMs, quizMs: mine.quizMs },
+      dropped: mine.dropped,
+    }
+    const files = recordFiles(mine.map ?? { entries: [], probes: [] }, mine.kept, receipt)
+    await $.fs.write(dir + '/map.json', await $.session.redact(files.mapJson))
+    await $.fs.write(dir + '/probes.json', await $.session.redact(files.probesJson))
+    await $.fs.write(dir + '/receipt.json', await $.session.redact(files.receiptJson))
+    const scoresPath = dir.split('/').slice(0, -2).join('/') + '/scores.jsonl'
+    let prior = ''
+    try {
+      prior = await $.fs.read(scoresPath)
+    } catch {
+      prior = ''
+    }
+    await $.fs.write(scoresPath, prior + scoreLine(receipt) + '\n')
+    lastScore = sc.score
+    $.ui.log(finalLine(sc, mine.measured ? lost : 0))
   } catch {
-    prior = ''
+    /* the recorded event still closes the cycle */
   }
-  await $.fs.write(scoresPath, prior + scoreLine(receipt) + '\n')
-  lastScore = sc.score
-  $.ui.log(finalLine(sc, cycle.measured ? lost : 0))
 }
 
 // ---- the /tidemark command ----
 
 async function runNow($: any): Promise<void> {
+  // Send the current quiet state before manual, so a session that is already
+  // quiet does not wait for the next turn.
+  await feedQuiet($)
   await run($, step(S, { type: 'manual' }))
   if (S.phase === 'DUE') {
-    // The moment was not quiet yet; wait for one instead of giving up.
     const deadline = Date.now() + 30000
     while (Date.now() < deadline && S.phase === 'DUE') {
       await feedQuiet($)
@@ -332,7 +401,27 @@ async function runNow($: any): Promise<void> {
     }
   }
   if (S.phase === 'DUE') {
-    $.ui.log('TIDEMARK: waiting for a quiet moment; the prompt box is not empty.')
+    const q = await quietOf($)
+    const reason = !q.idle ? 'the session is busy' : !q.draftEmpty ? 'the prompt box is not empty' : 'a cycle is still finishing'
+    $.ui.log('TIDEMARK: not started: ' + reason + '.')
+  }
+}
+
+async function afterTurn($: any, e: any): Promise<void> {
+  try {
+    await run($, step(S, { type: 'turnEnded', reason: e.reason, fill: await fillOf($) }))
+    if (e.reason !== 'answer') await run($, step(S, { type: 'stopped' }))
+    await feedQuiet($)
+    // The session can still report busy a moment after the turn ends; feed
+    // quiet again once it has settled.
+    await $.clock.sleep(700)
+    await feedQuiet($)
+    if (pendingQuiz && S.phase === 'QUIZ') {
+      pendingQuiz = false
+      await doQuiz($)
+    }
+  } catch (err) {
+    $.ui.log('TIDEMARK: ' + String(err))
   }
 }
 
@@ -363,7 +452,7 @@ export const register: Register = (on) => {
     const args = String(e.args ?? '').trim()
     if (args === 'now') {
       void $.clock.sleep(500).then(() =>
-        runNow($).catch((e: unknown) => $.ui.log('TIDEMARK: ' + String(e))),
+        runNow($).catch((err: unknown) => $.ui.log('TIDEMARK: ' + String(err))),
       )
       return { text: 'TIDEMARK: preparing…' }
     }
@@ -374,33 +463,63 @@ export const register: Register = (on) => {
   on('turn.complete', async ($: any, e: any, next: any) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
-    await run($, step(S, { type: 'turnEnded', reason: e.reason, fill: await fillOf($) }))
-    if (e.reason !== 'answer') await run($, step(S, { type: 'stopped' }))
-    await feedQuiet($)
-    // The session can still report busy a moment after the turn ends; feed
-    // quiet again once it has settled.
-    await $.clock.sleep(700)
-    await feedQuiet($)
-    if (pendingQuiz && S.phase === 'QUIZ') {
-      pendingQuiz = false
-      await doQuiz($)
-    }
+    // The person's turn ends at once; the machine work happens after.
+    void afterTurn($, e)
     return result
   })
 
   on('prompt.submit', async ($: any, e: any, next: any) => {
-    const result = await next(e)
-    if (e.agentId !== undefined) return result
-    await run($, step(S, { type: 'promptSubmitted' }))
-    return result
+    // Tell the machine before next, so a new prompt cancels preparation at
+    // once.
+    if (e.agentId === undefined) await run($, step(S, { type: 'promptSubmitted' }))
+    return next(e)
   })
 
   on('session.compact', async ($: any, e: any, next: any) => {
-    // Our own $.session.compact() call arrives with trigger 'plugin'; only
-    // compactions we did not start are foreign.
-    if (e.agentId === undefined && e.trigger !== 'plugin') {
+    // A precompute is not a compaction yet, and agents' own compactions are
+    // not ours to manage.
+    if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
+    inHook = true
+    try {
       await run($, step(S, { type: 'foreignCompaction' }))
+      // If the machine is in PREPARE, wait until it says letRun (or leaves
+      // PREPARE), at most 90 seconds.
+      const deadline = Date.now() + PREPARE_BUDGET_MS
+      while (S.phase === 'PREPARE' && Date.now() < deadline) await $.clock.sleep(100)
+    } catch {
+      /* the compaction runs either way */
     }
+    let result: any
+    try {
+      result = await next(e)
+    } catch {
+      inHook = false
+      await run($, step(S, { type: 'compacted', ok: false }))
+      return { skip: 'compaction failed' }
+    }
+    inHook = false
+    if (cycle && !('skip' in result)) {
+      cycle.before = result.tokensBefore ?? null
+      cycle.after = result.tokensAfter ?? null
+    }
+    // No quiz inside the hook: a fork there still sees the old conversation.
+    await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
+    return result
+  })
+
+  on('session.stop', async ($: any, e: any, next: any) => {
+    await run($, step(S, { type: 'stopped' }))
+    return next(e)
+  })
+
+  on('session.load', async ($: any, e: any, next: any) => {
+    if (abort) abort.abort()
+    abort = null
+    cycleNo += 1
+    S = initialState()
+    cycle = null
+    pendingQuiz = false
+    lastQuiet = ''
     return next(e)
   })
 

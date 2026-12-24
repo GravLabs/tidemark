@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Lifecycle test for the /tidemark path: run A does two full cycles in one
+# session; run B starts with a typed /compact and then /tidemark now still
+# works. Exits 0 or 1, always cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+S="python3 $HERE/session.py"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+fail() { echo "lifecycletest: FAIL: $*"; exit 1; }
+
+start() {
+  for _ in 1 2 3; do
+    $S start && return 0
+    sleep 1
+  done
+  return 1
+}
+
+REPLIES="$(cat "$HERE/replies-life.json")"
+
+# ---- run A: two full cycles in one session ----
+start || fail "start"
+$S set-replies "$REPLIES" || fail "replies"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one"
+$S wait-log "PROMPT-ONE" || fail "prompt one never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two"
+$S wait-log "PROMPT-TWO" || fail "prompt two never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now"
+$S wait-kind summarize || fail "no compaction after /tidemark now"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three"
+$S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the restore note never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "second tidemark now"
+$S wait-kind summarize || fail "no second compaction"
+sleep 1
+$S say "PROMPT-FOUR audit turn" || fail "prompt four"
+$S wait-log "PROMPT-FOUR" || fail "prompt four never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the second restore note never reached the API"
+python3 "$HERE/check-life.py" 2 || fail "run A checks"
+echo "lifecycletest run A: PASS"
+$S stop || fail "stop after run A"
+
+# ---- run B: a typed /compact first, then /tidemark now still works ----
+start || fail "start run B"
+$S set-replies "$REPLIES" || fail "replies run B"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run B"
+$S wait-log "PROMPT-ONE" || fail "prompt one run B never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run B"
+$S wait-log "PROMPT-TWO" || fail "prompt two run B never reached the API"
+sleep 1
+$S say "/compact" || fail "typed /compact"
+$S wait-kind summarize || fail "no compaction after typed /compact"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run B"
+$S wait-log "PROMPT-THREE" || fail "prompt three run B never reached the API"
+sleep 1
+$S say "PROMPT-FOUR audit turn" || fail "prompt four run B"
+$S wait-log "PROMPT-FOUR" || fail "prompt four run B never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the restore note never reached the API run B"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run B"
+$S wait-kind summarize || fail "no compaction after /tidemark now run B"
+sleep 1
+$S say "PROMPT-FIVE audit turn" || fail "prompt five run B"
+$S wait-log "PROMPT-FIVE" || fail "prompt five run B never reached the API"
+python3 "$HERE/check-life.py" 2 || fail "run B checks"
+echo "lifecycletest run B: PASS"
+$S stop || fail "stop after run B"
+
+echo "lifecycletest: PASS"
+exit 0

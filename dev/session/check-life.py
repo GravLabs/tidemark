@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Check a lifecycle run: the number of receipts, each measured and RESTORED
+below 100, and at least that many compactions. Usage: check-life.py <n>.
+Exits 0 or 1."""
+import json
+import os
+import sys
+import time
+
+expected = int(sys.argv[1])
+
+with open('/tmp/tidemark-session-run.json') as f:
+    manifest = json.load(f)
+
+with open(os.path.join(manifest['state'], 'api.log')) as f:
+    records = [json.loads(line) for line in f if line.strip()]
+
+problems = []
+summarizes = [r for r in records if r['kind'] == 'summarize']
+if len(summarizes) < expected:
+    problems.append('only ' + str(len(summarizes)) + ' compactions, wanted ' + str(expected))
+
+receipts = []
+deadline = time.time() + 10
+while time.time() < deadline and len(receipts) < expected:
+    receipts = []
+    for base in (manifest['cfg'], manifest['home']):
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                if name == 'receipt.json':
+                    with open(os.path.join(root, name)) as fh:
+                        receipts.append(json.load(fh))
+    if len(receipts) < expected:
+        time.sleep(0.3)
+if len(receipts) < expected:
+    problems.append('only ' + str(len(receipts)) + ' receipts, wanted ' + str(expected))
+for receipt in receipts:
+    score = receipt['score']['score']
+    if score is None or score >= 100:
+        problems.append('a receipt score is not below 100: ' + str(score))
+    if receipt['status'] != 'RESTORED':
+        problems.append('a receipt status is ' + str(receipt['status']) + ', want RESTORED')
+
+if problems:
+    print('check-life: FAIL: ' + '; '.join(problems))
+    sys.exit(1)
+print('check-life: PASS: ' + str(expected) + ' measured RESTORED cycles')
+sys.exit(0)

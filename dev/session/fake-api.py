@@ -39,6 +39,7 @@ DEFAULT_REPLIES = {
 # Fork replies can be a plain string or an object keyed by the occurrence
 # count of that marker ("1", "2", ...), with "default" as the fallback.
 FORK_COUNTS = {}
+past_records = []
 
 
 def pick_fork(value, key):
@@ -144,6 +145,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             kind = 'turn'
         all_replies = replies()
+        if kind == 'summarize' and all_replies.get('failCompact'):
+            return self.send_json(500, {'type': 'error', 'error': {'type': 'api_error', 'message': 'compaction failed'}})
+        fork_tokens = None
+        if kind == 'fork':
+            # The stale check compares forks with forks, so the baseline and
+            # the post-compaction quiz need different reported sizes; a second
+            # compaction shrinks the conversation again.
+            phase = 'After' if 'SUMMARYMARK' in all_text else 'Before'
+            compactions = sum(1 for r in past_records if r['kind'] == 'summarize')
+            if phase == 'After' and compactions >= 2:
+                fork_tokens = all_replies.get('tokensAfter2', all_replies.get('tokensAfter'))
+            else:
+                fork_tokens = all_replies.get('tokens' + phase)
         if kind == 'grader':
             text = pick_fork(all_replies.get('grader', '{"grades": []}'), 'grader')
         elif kind == 'fork':
@@ -171,10 +185,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'summary_present': 'SUMMARYMARK' in all_text,
             'reply': text[:400],
         }
+        past_records.append(record)
         with open(LOG, 'a') as f:
             f.write(json.dumps(record) + '\n')
 
-        tokens = read_control('tokens')
+        tokens = fork_tokens if fork_tokens is not None else read_control('tokens')
         try:
             reported = int(tokens) if tokens is not None else 20000
         except ValueError:
@@ -210,7 +225,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ('content_block_stop', {'index': 0}),
             ('message_delta', {
                 'delta': {'stop_reason': 'end_turn', 'stop_sequence': None},
-                'usage': {'output_tokens': 5},
+                'usage': {'output_tokens': 5, 'input_tokens': reported,
+                          'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0},
             }),
             ('message_stop', {}),
         ]
