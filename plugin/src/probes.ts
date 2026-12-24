@@ -161,6 +161,10 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
       dropped.push({ id: probe.id, reason: 'expected text not found in the conversation' })
       continue
     }
+    if (probe.grade === 'exact' && /:\d+(-\d+)?$/.test(probe.expected)) {
+      dropped.push({ id: probe.id, reason: 'line numbers are not stable' })
+      continue
+    }
     if (allExpected.some((expected) => probe.question.includes(expected))) {
       dropped.push({ id: probe.id, reason: 'question gives away an answer' })
       continue
@@ -241,7 +245,9 @@ export function mapPrompt(): string {
     '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
     'Rules:',
     '- A "goal" and a "next_step" probe are required; use the other kinds when the conversation has them.',
-    '- Grade "exact" only for paths and ids, and copy the expected value word for word from the conversation.',
+    '- Grade "exact" only for paths, file names, ids and codes, without line numbers, and copy the expected value word for word from the conversation; the expected holds the bare value and nothing else.',
+    '- Ask specific questions about facts that would be costly to lose. Do not ask about anything named in almost every message, such as the project\'s main file.',
+    '- When a decision changed during the conversation, ask for its current value.',
     '- No question may contain or give away another probe\'s answer.',
     '- Nothing may be answerable from CLAUDE.md, which survives compaction anyway.',
     '- The expected answer is what the session should say after reading the conversation, not a summary of it.',
@@ -249,7 +255,9 @@ export function mapPrompt(): string {
 }
 
 export function quizPrompt(probes: Probe[]): string {
-  const lines = probes.map((p) => `- ${p.id}: ${p.question}`)
+  const lines = probes.map((p) =>
+    `- ${p.id}: ${p.question}${p.grade === 'exact' ? ' (reply with the bare value only)' : ''}`,
+  )
   return [
     'Answer each probe below about this conversation, from what the conversation says.',
     'Reply with JSON only, in the form { "answers": [ { "id": "p1", "answer": "..." } ] }.',
