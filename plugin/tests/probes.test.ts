@@ -291,6 +291,46 @@ test('mapPrompt says what it must say', () => {
   expect(p).toContain('5 to 8')
 })
 
+test('quizPrompt asks exact probes for the bare value only (point 1)', () => {
+  const probes = [
+    probe('p1', 'goal', 'model', 'What are we building?', 'ship it'),
+    probe('p2', 'reference', 'exact', 'Which file holds the design?', 'docs/design.md'),
+  ]
+  const q = quizPrompt(probes)
+  expect(q).toContain('- p1: What are we building?\n')
+  expect(q).toContain('- p2: Which file holds the design? (reply with the bare value only)')
+})
+
+test('mapPrompt says exact is for bare values without line numbers (point 2)', () => {
+  const p = mapPrompt()
+  expect(p).toContain('paths, file names, ids and codes, without line numbers')
+  expect(p).toContain('the expected holds the bare value and nothing else')
+})
+
+test('validateProbes drops exact probes ending in a line reference (point 3)', () => {
+  const map = mapWith([
+    probe('p1', 'reference', 'exact', 'Where is the design?', 'docs/design.md:84'),
+    probe('p2', 'reference', 'exact', 'Where is the queue doc?', 'docs/queue.md:40-62'),
+    probe('p3', 'reference', 'exact', 'Where is the design?', 'docs/design.md'),
+  ])
+  const r = validateProbes(map, 'docs/design.md:84 docs/queue.md:40-62 docs/design.md')
+  expect(r.kept.map((p) => p.id)).toEqual(['p3'])
+  expect(r.dropped).toEqual([
+    { id: 'p1', reason: 'line numbers are not stable' },
+    { id: 'p2', reason: 'line numbers are not stable' },
+  ])
+})
+
+test('mapPrompt asks about costly facts and not the ever-present main file (point 4)', () => {
+  const p = mapPrompt()
+  expect(p).toContain('costly to lose')
+  expect(p).toContain('named in almost every message')
+})
+
+test('mapPrompt asks for the current value of changed decisions (point 5)', () => {
+  expect(mapPrompt()).toContain('When a decision changed during the conversation, ask for its current value')
+})
+
 test('quizPrompt carries ids and questions but never expected answers', () => {
   const probes = [
     probe('p1', 'goal', 'model', 'What are we building?', 'SECRET-GOAL-TEXT'),
