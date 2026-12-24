@@ -301,6 +301,24 @@ test('quizPrompt asks exact probes for the bare value only (point 1)', () => {
   expect(q).toContain('- p2: Which file holds the design? (reply with the bare value only)')
 })
 
+test('mapPrompt puts a problem text at the top of a second request (point 1)', () => {
+  const plain = mapPrompt()
+  const retry = mapPrompt('The first reply left out no next_step probe. Send the whole map again as JSON only.')
+  expect(retry.startsWith('The first reply left out no next_step probe.')).toBe(true)
+  expect(retry.slice(retry.indexOf('\n') + 1)).toBe(plain)
+})
+
+test('mapPrompt ends by requiring goal and next_step probes (point 2)', () => {
+  const lines = mapPrompt().split('\n')
+  expect(lines[lines.length - 1]).toBe('- A "goal" probe and a "next_step" probe must both be there.')
+})
+
+test('mapPrompt forbids yes-or-no questions (point 3)', () => {
+  const p = mapPrompt()
+  expect(p).toContain('No yes-or-no questions')
+  expect(p).toContain('ask what is still undecided, not whether it is decided')
+})
+
 test('mapPrompt says exact is for bare values without line numbers (point 2)', () => {
   const p = mapPrompt()
   expect(p).toContain('paths, file names, ids and codes, without line numbers')

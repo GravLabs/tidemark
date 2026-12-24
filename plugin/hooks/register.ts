@@ -156,15 +156,31 @@ async function doPrepare($: any): Promise<void> {
   abort = new AbortController()
   void watchDraft($, my)
 
+  // The one retry serves both a reply that does not parse and a set that
+  // fails hasRequired; the problem text names what was wrong.
   let map: RestoreMap | null = null
-  for (let attempt = 0; attempt < 2 && map === null; attempt++) {
-    const parsed = parseMap(await forkText($, mapPrompt()))
-    if (parsed.ok) map = parsed.value
+  let validated: { kept: Probe[]; dropped: { id: string; reason: string }[] } | null = null
+  let problem: string | undefined
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const parsed = parseMap(await forkText($, mapPrompt(problem)))
+    if (!parsed.ok) {
+      problem = 'The first reply did not parse: ' + parsed.error + '. Send the whole map again as JSON only.'
+      continue
+    }
+    const conversation = JSON.stringify(await $.session.messages({ as: 'api' }))
+    const v = validateProbes(parsed.value, conversation)
+    if (!hasRequired(v.kept)) {
+      const kinds = new Set(v.kept.map((p) => p.kind))
+      const missing = !kinds.has('goal') ? 'no goal probe' : !kinds.has('next_step') ? 'no next_step probe' : null
+      const reason = missing ?? 'only ' + v.kept.length + ' probes, fewer than 4'
+      problem = 'The first reply left out ' + reason + '. Send the whole map again as JSON only.'
+      continue
+    }
+    map = parsed.value
+    validated = v
+    break
   }
-  if (map === null || cycleNo !== my) return finishPrepared($, my, false)
-
-  const conversation = JSON.stringify(await $.session.messages({ as: 'api' }))
-  const validated = validateProbes(map, conversation)
+  if (map === null || validated === null || cycleNo !== my) return finishPrepared($, my, false)
   cycle.map = map
   cycle.kept = validated.kept
   cycle.dropped = validated.dropped

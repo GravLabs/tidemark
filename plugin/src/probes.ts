@@ -233,8 +233,9 @@ export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<strin
   return { ok: true, value: answers }
 }
 
-export function mapPrompt(): string {
+export function mapPrompt(problem?: string): string {
   return [
+    ...(problem ? [problem] : []),
     'Read this conversation and write a restore map as JSON only, no prose, no tools are available.',
     'The JSON must have exactly two keys:',
     '- "entries": a list of short entries that point to sources instead of copying them.',
@@ -251,6 +252,8 @@ export function mapPrompt(): string {
     '- No question may contain or give away another probe\'s answer.',
     '- Nothing may be answerable from CLAUDE.md, which survives compaction anyway.',
     '- The expected answer is what the session should say after reading the conversation, not a summary of it.',
+    '- No yes-or-no questions. For an open question, ask what is still undecided, not whether it is decided.',
+    '- A "goal" probe and a "next_step" probe must both be there.',
   ].join('\n')
 }
 
