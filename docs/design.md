@@ -13,6 +13,8 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
 
 ## Owner decisions (all accepted as recommended)
 
+A fourth, on the number of probes, is under "Map and probe format".
+
 1. **Ask for the map and questions in a side request, not in the chat.** The brief says to use `$.prompt.submit`. That
    would put the questions and answers in the transcript, where the summarizer would copy them, and the score would
    measure our own notes. `$.model.fork` asks the same model over the same conversation, with no tools, and leaves
@@ -98,7 +100,9 @@ The map is a list of short entries that point to sources rather than copying the
 ```
 
 - Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`.
-- 5 to 8 probes. `goal` and `next_step` are required. The others are used when the conversation has them.
+- One probe for every map entry, up to 12 (owner decision, 2026-12-24; the brief said 5 to 8). What is not asked about
+  cannot be found missing, so it is never put back. `goal` and `next_step` are required. The others are used when the
+  conversation has them.
 - `reference` probes use `"grade": "exact"`. The expected value must appear word for word in the conversation.
 - No question may contain another probe's answer. Nothing answerable from CLAUDE.md, which survives anyway.
 - **Baseline:** a probe the session cannot answer correctly *before* compaction is dropped. Fewer than 4 left means the
@@ -113,7 +117,7 @@ The map is a list of short entries that point to sources rather than copying the
 - **Score** = (correct + half of partial) / probes, as 0 to 100. `wrong` and `missed` both score 0 but are counted
   separately, because a confident wrong answer is worse in practice.
 
-With 5 to 8 probes, one answer moves the score by 12 to 20 points. A single score is a rough signal, and the trend is
+With 8 to 12 probes, one answer moves the score by 8 to 12 points. A single score is a rough signal, and the trend is
 what matters.
 
 **Restore:** the note contains the map entries behind probes that were missed, wrong or partial, with corrections for
