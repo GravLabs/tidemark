@@ -24,12 +24,9 @@ export function normalise(text: string): string {
   return out
 }
 
-/** True for "not known" in any case, with or without a final full stop, and for an empty answer. */
+/** True for "not known" in any case and spacing, with or without a final . ! or ?, and for an empty answer. */
 export function isNotKnown(answer: string): boolean {
-  const trimmed = answer.trim()
-  if (trimmed === '') return true
-  const withoutStop = trimmed.replace(/\.$/, '').trim()
-  return withoutStop.toLowerCase() === 'not known'
+  return /^(not\s+known\s*[.!?]?)?$/i.test(answer.trim())
 }
 
 export function gradeExact(probe: Probe, answer: string): Grade {

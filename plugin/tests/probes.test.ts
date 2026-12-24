@@ -304,3 +304,8 @@ test('quizPrompt carries ids and questions but never expected answers', () => {
   expect(q).not.toContain('SECRET-GOAL-TEXT')
   expect(q).not.toContain('SECRET-POINTER')
 })
+
+test('a brace inside a JSON string does not end the object early', () => {
+  const r = parseMap('Sure: {"entries": [{"id": "e1", "kind": "goal", "text": "a } b"}], "probes": []} done')
+  expect(r.ok).toBe(true)
+})

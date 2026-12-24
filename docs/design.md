@@ -1,6 +1,6 @@
 # TIDEMARK design
 
-Status: accepted by the owner on 2026-12-24, including the three decisions below. Step 1 is being built.
+Status: accepted by the owner on 2026-12-24, including the three decisions below. Step 1 is done; step 2 is being built.
 Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
 
 ## What it does

@@ -41,6 +41,8 @@ test('isNotKnown accepts the phrase in any case and punctuation', () => {
   expect(isNotKnown(' not known ')).toBe(true)
   expect(isNotKnown('')).toBe(true)
   expect(isNotKnown('   ')).toBe(true)
+  expect(isNotKnown('not  known')).toBe(true)
+  expect(isNotKnown('Not known!')).toBe(true)
 })
 
 test('isNotKnown rejects real answers', () => {
