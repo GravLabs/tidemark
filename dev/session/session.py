@@ -101,70 +101,92 @@ def cmd_start():
         os.makedirs(d)
     tmux_name = 'tidemark-' + os.path.basename(root)
 
-    api = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, 'fake-api.py'), '--state', state],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    deadline = time.time() + 10
-    while not os.path.exists(os.path.join(state, 'port')):
-        if api.poll() is not None:
-            fail('fake API exited during start')
-        if time.time() > deadline:
-            fail('fake API did not write its port file')
-        time.sleep(0.05)
-    port = read(os.path.join(state, 'port'))
+    # Record the run as soon as the temporary folder exists, and add the
+    # process id and tmux name as they appear, so stop always works.
+    data = {'root': root, 'home': home, 'cfg': cfg, 'proj': proj, 'state': state,
+            'tmux': None, 'api_pid': None}
+    write_manifest(data)
 
-    claude_cmd = [
-        CLAUDE,
-        '--model', 'claude-sonnet-5-6',
-        '--plugin-dir', os.path.join(REPO, 'plugin'),
-        '--debug-file', os.path.join(state, 'debug.log'),
-    ]
-    env = [
-        'env', '-i',
-        'HOME=' + home,
-        'PATH=/usr/bin:/bin',
-        'TERM=xterm-256color',
-        'LANG=C.UTF-8',
-        'CLAUDE_CONFIG_DIR=' + cfg,
-        'ANTHROPIC_BASE_URL=http://127.0.0.1:' + port,
-        'ANTHROPIC_AUTH_TOKEN=dummy',
-        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
-        'DISABLE_AUTOUPDATER=1',
-    ]
-    result = tmux(['-L', tmux_name, 'new-session', '-d', '-s', 's', '-c', proj] + env + claude_cmd)
-    if result.returncode != 0:
-        fail('tmux new-session failed: ' + result.stderr.strip())
+    def note(**extra):
+        data.update(extra)
+        write_manifest(data)
 
-    # Dismiss first-run prompts by watching the screen, not by sleeping: a
-    # theme picker and the welcome screen ask for Enter, the folder-trust
-    # question needs Down and Enter. The main prompt's status line ends the
-    # loop.
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        screen = tmux(['-L', tmux_name, 'capture-pane', '-p', '-t', 's']).stdout
-        if 'Press Enter to continue' in screen:
-            tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
-        elif 'Trust this folder?' in screen:
-            tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Down'])
-            tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
-        elif 'enter to continue' in screen and 'navigate' in screen:
-            tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
-        elif 'shift+tab to cycle' in screen:
-            break
-        time.sleep(0.3)
+    try:
+        # Load a copy of the plugin, not the repo folder: Claude Code writes
+        # type files and a tsconfig.json into any plugin folder it loads.
+        plugin_copy = os.path.join(state, 'plugin')
+        shutil.copytree(
+            os.path.join(REPO, 'plugin'),
+            plugin_copy,
+            ignore=shutil.ignore_patterns('tsconfig.json', 'types'),
+        )
 
-    write_manifest({
-        'root': root,
-        'home': home,
-        'cfg': cfg,
-        'proj': proj,
-        'state': state,
-        'tmux': tmux_name,
-        'api_pid': api.pid,
-    })
-    print('started: tmux ' + tmux_name + ', api pid ' + str(api.pid) + ', root ' + root)
+        api = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, 'fake-api.py'), '--state', state],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        note(api_pid=api.pid)
+        deadline = time.time() + 10
+        while not os.path.exists(os.path.join(state, 'port')):
+            if api.poll() is not None:
+                fail('fake API exited during start')
+            if time.time() > deadline:
+                fail('fake API did not write its port file')
+            time.sleep(0.05)
+        port = read(os.path.join(state, 'port'))
+
+        claude_cmd = [
+            CLAUDE,
+            '--model', 'claude-sonnet-5-6',
+            '--plugin-dir', plugin_copy,
+            '--debug-file', os.path.join(state, 'debug.log'),
+        ]
+        env = [
+            'env', '-i',
+            'HOME=' + home,
+            'PATH=/usr/bin:/bin',
+            'TERM=xterm-256color',
+            'LANG=C.UTF-8',
+            'CLAUDE_CONFIG_DIR=' + cfg,
+            'ANTHROPIC_BASE_URL=http://127.0.0.1:' + port,
+            'ANTHROPIC_AUTH_TOKEN=dummy',
+            'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+            'DISABLE_AUTOUPDATER=1',
+        ]
+        result = tmux(['-L', tmux_name, 'new-session', '-d', '-s', 's', '-c', proj] + env + claude_cmd)
+        if result.returncode != 0:
+            fail('tmux new-session failed: ' + result.stderr.strip())
+        note(tmux=tmux_name)
+
+        # Dismiss first-run prompts by watching the screen, not by sleeping: a
+        # theme picker and the welcome screen ask for Enter, the folder-trust
+        # question needs Down and Enter. The main prompt's status line ends
+        # the loop; if it never appears, stop everything and fail.
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            screen = tmux(['-L', tmux_name, 'capture-pane', '-p', '-t', 's']).stdout
+            if 'Press Enter to continue' in screen:
+                tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
+            elif 'Trust this folder?' in screen:
+                tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Down'])
+                tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
+            elif 'enter to continue' in screen and 'navigate' in screen:
+                tmux(['-L', tmux_name, 'send-keys', '-t', 's', 'Enter'])
+            elif 'shift+tab to cycle' in screen:
+                break
+            time.sleep(0.3)
+        else:
+            fail('the main prompt did not appear in time')
+    except SystemExit:
+        cmd_stop()
+        raise
+    except Exception as e:
+        print('session.py: ' + str(e), file=sys.stderr)
+        cmd_stop()
+        sys.exit(1)
+
+    print('started: tmux ' + tmux_name + ', api pid ' + str(data['api_pid']) + ', root ' + root)
 
 
 def cmd_say(text):
@@ -234,24 +256,26 @@ def cmd_stop():
     if m is None:
         print('nothing recorded')
         return
-    tmux(['-L', m['tmux'], 'kill-server'])
-    try:
-        os.kill(m['api_pid'], signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    else:
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            try:
-                os.kill(m['api_pid'], 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
+    if m.get('tmux'):
+        tmux(['-L', m['tmux'], 'kill-server'])
+    if m.get('api_pid') is not None:
+        try:
+            os.kill(m['api_pid'], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         else:
-            try:
-                os.kill(m['api_pid'], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    os.kill(m['api_pid'], 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                try:
+                    os.kill(m['api_pid'], signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     shutil.rmtree(m['root'], ignore_errors=True)
     try:
         os.remove(MANIFEST)

@@ -54,6 +54,11 @@ python3 dev/session/session.py stop
 
 ## Traps
 
+- One run at a time: the run manifest is a fixed path, so a second `start`
+  refuses while one is recorded.
+- Avoid the words "summary" and "detailed" together in test prompts: the fake
+  API uses them to recognise a compaction request.
+
 - With no human typing, wait for the screen or the log to change rather than
   using fixed sleeps, with a time limit (`wait-log`, `wait-kind`, 60s).
 - Requests after a compaction carry extra reminder messages after the prompt,
