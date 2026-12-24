@@ -1,6 +1,6 @@
 # TIDEMARK design
 
-Status: draft for the owner's decision. No product code exists yet.
+Status: accepted by the owner on 2026-12-24, including the three decisions below. Step 1 is being built.
 Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
 
 ## What it does
@@ -11,7 +11,7 @@ and the project's scores decide how early the next one happens.
 
 Of the five handoff plugins we studied, one checks its notes before compacting. None tests the session afterwards.
 
-## Decisions for the owner
+## Owner decisions (all accepted as recommended)
 
 1. **Ask for the map and questions in a side request, not in the chat.** The brief says to use `$.prompt.submit`. That
    would put the questions and answers in the transcript, where the summarizer would copy them, and the score would
@@ -48,18 +48,19 @@ runs `PREPARE` for up to 90 seconds and then always continues. Subagent compacti
 
 ## Files
 
-In the repo:
+In the repo, under `plugin/`. The repo root holds our own agent settings and MCP servers, which must not ship:
 
 ```
 .claude-plugin/plugin.json   manifest
 hooks/hooks.json             names the module
 hooks/register.ts            event wiring only
+src/types.ts                 shared types
 src/machine.ts               states and transitions, no API calls
 src/probes.ts                prompts, parsing, validation
 src/grade.ts                 exact match, grader prompt, score
 src/restore.ts               gap note and receipt
 src/store.ts                 records and trend
-types/index.d.ts             state contract
+types/index.d.ts             contract for stored `$.state` values
 tests/                       unit tests, plus a fake API for real-session tests
 ```
 
@@ -132,7 +133,7 @@ compacting earlier raises the score. Fill and score are both logged, so we can c
 | Person starts typing | Wait. If already compacting, their draft is kept (tested). |
 | Quiz runs against the old transcript, giving a false 100 | Compare the quiz's input tokens with the before and after sizes. If it matches "before", discard and retry after the next response. |
 | Automatic compaction in the middle of a turn | Quiz after the first response that follows. If tools have already run, mark the score `late` and leave it out of the trend. |
-| Compaction itself fails | Keep the map, back off, try again after another normal turn. |
+| Compaction itself fails | Discard the map, which the next turn makes out of date. Try again after another normal turn. |
 | Grader fails | Record exact results only, mark `partly graded`, leave out of the trend. |
 | Another plugin or company policy bypasses our hook | Detect that a compaction happened without us, record `unmeasured`. |
 | Another handoff plugin is installed | Warn once. Two plugins managing one compaction is unsupported. |
