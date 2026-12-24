@@ -118,7 +118,9 @@ def cmd_start():
         shutil.copytree(
             os.path.join(REPO, 'plugin'),
             plugin_copy,
-            ignore=shutil.ignore_patterns('tsconfig.json', 'types'),
+            # Only the generated types; plugin/types/ is ours and must load.
+            ignore=lambda folder, names: [n for n in names if n == 'tsconfig.json' or
+                                          (n == 'types' and os.path.basename(folder) == '.claude-plugin')],
         )
 
         api = subprocess.Popen(
