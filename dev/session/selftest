@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Selftest: start a session with the plugin from plugin/, send two prompts,
+# run /compact, then confirm from the request log that the next request holds
+# the summary and not the first prompt. Exits 0 or 1 and always cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+S="python3 $HERE/session.py"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+fail() { echo "selftest: FAIL: $*"; exit 1; }
+
+$S start || fail "start"
+$S say "PROMPT-ONE please remember me" || fail "say prompt one"
+$S wait-log "PROMPT-ONE" || fail "prompt one never reached the API"
+$S say "PROMPT-TWO and this too" || fail "say prompt two"
+$S wait-log "PROMPT-TWO" || fail "prompt two never reached the API"
+$S say "/compact" || fail "say /compact"
+$S wait-kind summarize || fail "no summary request after /compact"
+$S say "PROMPT-THREE after compact" || fail "say prompt three"
+$S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
+python3 "$HERE/check-log.py" || fail "log check"
+echo "selftest: PASS"
+exit 0
