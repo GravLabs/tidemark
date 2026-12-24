@@ -38,11 +38,13 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
 | `COOL` | receipt written | saves the score, adjusts the trigger | `WATCH` once usage is below the trigger |
 
 **Quiet moment:** the session is idle, the prompt box is empty, and the last turn ended normally. After Esc, TIDEMARK
-waits for another turn to finish normally. If the person submits a prompt during `PREPARE`, the forks are cancelled, the
-map is discarded, and the state returns to `DUE`.
+waits for another turn to finish normally. If the person submits a prompt, starts a draft or
+presses Esc during `PREPARE`, the forks are cancelled, the map is discarded, and the state returns to `DUE`. If usage
+falls below the trigger while waiting (after `/clear`, for example), the state returns to `WATCH`.
 
 **Compactions TIDEMARK did not start** (automatic, or a typed `/compact`) go through its `session.compact` hook, which
-runs `PREPARE` for up to 90 seconds and then always continues. Subagent compactions are ignored.
+runs `PREPARE` for up to 90 seconds and then always continues. If one arrives in the middle of a cycle, that cycle is
+recorded first: a score already graded is kept, and an ungraded one is `unmeasured`. Subagent compactions are ignored.
 
 **After a reload**, the state is rebuilt from the saved record. An unfinished cycle is closed as `unmeasured`.
 
@@ -134,6 +136,7 @@ compacting earlier raises the score. Fill and score are both logged, so we can c
 | Quiz runs against the old transcript, giving a false 100 | Compare the quiz's input tokens with the before and after sizes. If it matches "before", discard and retry after the next response. |
 | Automatic compaction in the middle of a turn | Quiz after the first response that follows. If tools have already run, mark the score `late` and leave it out of the trend. |
 | Compaction itself fails | Discard the map, which the next turn makes out of date. Try again after another normal turn. |
+| Restore note or audit fails | Record the score, with the receipt marked `PARTIAL`. |
 | Grader fails | Record exact results only, mark `partly graded`, leave out of the trend. |
 | Another plugin or company policy bypasses our hook | Detect that a compaction happened without us, record `unmeasured`. |
 | Another handoff plugin is installed | Warn once. Two plugins managing one compaction is unsupported. |
