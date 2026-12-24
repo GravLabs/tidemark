@@ -54,14 +54,14 @@ test('parseMap accepts JSON inside surrounding prose', () => {
   expect(r.ok).toBe(true)
 })
 
-test('parseAnswers fails on two answers to one id, ignores unknown ids (point 2)', () => {
+test('parseAnswers fails on two answers to one id and on an unknown id (point 2)', () => {
   const probes = [probe('p1', 'e'), probe('p2', 'e')]
   const r = parseAnswers('{"answers": [{"id": "p1", "answer": "a"}, {"id": "p1", "answer": "b"}]}', probes)
   expect(r.ok).toBe(false)
   if (!r.ok) expect(r.error).toContain('p1')
   const r2 = parseAnswers('{"answers": [{"id": "p1", "answer": "a"}, {"id": "zz", "answer": "b"}]}', probes)
-  expect(r2.ok).toBe(true)
-  if (r2.ok) expect(r2.value).toEqual({ p1: 'a', p2: 'not known' })
+  expect(r2.ok).toBe(false)
+  if (!r2.ok) expect(r2.error).toContain('zz')
 })
 
 test('parseMap finds the object after a decoy brace (point 4)', () => {
@@ -247,11 +247,14 @@ test('parseAnswers reads answers and fills gaps with not known', () => {
   if (r.ok) expect(r.value).toEqual({ p1: 'ship it', p2: 'not known' })
 })
 
-test('parseAnswers tolerates fences and prose, ignores unknown ids', () => {
+test('parseAnswers tolerates fences and prose, and names an unknown id', () => {
   const probes = [probe('p1', 'goal', 'model', 'q1', 'e1')]
-  const r = parseAnswers('Sure:\n```json\n{"answers": [{"id": "p1", "answer": "a"}, {"id": "zz", "answer": "b"}]}\n```', probes)
+  const r = parseAnswers('Sure:\n```json\n{"answers": [{"id": "p1", "answer": "a"}]}\n```', probes)
   expect(r.ok).toBe(true)
   if (r.ok) expect(r.value).toEqual({ p1: 'a' })
+  const r2 = parseAnswers('{"answers": [{"id": "zz", "answer": "b"}]}', probes)
+  expect(r2.ok).toBe(false)
+  if (!r2.ok) expect(r2.error).toContain('zz')
 })
 
 test('parseAnswers handles prototype-colliding probe ids (review F1)', () => {

@@ -6,7 +6,8 @@ import os
 import sys
 import time
 
-with open('/tmp/tidemark-session-run.json') as f:
+path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+with open(path) as f:
     manifest = json.load(f)
 
 with open(os.path.join(manifest['state'], 'api.log')) as f:

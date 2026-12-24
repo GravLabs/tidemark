@@ -145,6 +145,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             kind = 'turn'
         all_replies = replies()
+        hang = all_replies.get('hangMs')
+        if kind == 'fork' and hang:
+            time.sleep(float(hang) / 1000.0)
+
         if kind == 'summarize' and all_replies.get('failCompact'):
             return self.send_json(500, {'type': 'error', 'error': {'type': 'api_error', 'message': 'compaction failed'}})
         fork_tokens = None
@@ -171,6 +175,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 text = pick_fork(all_replies.get('quiz' + phase, all_replies['fork']), 'quiz-' + phase.lower())
             else:
                 text = all_replies['fork']
+            if all_replies.get('emptyQuiz') and 'not known' in joined:
+                text = ''
         else:
             text = all_replies[kind]
 

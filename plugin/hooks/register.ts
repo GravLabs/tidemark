@@ -17,6 +17,7 @@ const PREPARE_BUDGET_MS = 90000
 const POLL_MS = 200
 const STALE_FRACTION = 0.95
 const STALE_LIMIT = 2
+let budgetMs = 90000
 
 type Cycle = {
   n: number
@@ -39,6 +40,7 @@ type Cycle = {
   restoreFailed: boolean
   late: boolean
   folder: string
+  deadlineFired: boolean
 }
 
 let S: InternalState = initialState()
@@ -61,8 +63,8 @@ async function fillOf($: any): Promise<number | null> {
   try {
     const usage = await $.session.usage({ breakdown: 'summary' })
     const context = usage.context
-    const tokens = context?.apiUsage?.input_tokens ?? null
-    const threshold = context?.autoCompactThreshold ?? null
+    const tokens = context?.tokens ?? null
+    const threshold = context?.breakdown?.autoCompactThreshold ?? null
     if (tokens === null || threshold === null || threshold <= 0) return null
     // A percentage of the auto-compaction point, capped just below the
     // trigger until the automatic trigger is built.
@@ -94,6 +96,10 @@ async function feedQuiet($: any): Promise<void> {
   if (key === lastQuiet) return
   lastQuiet = key
   await run($, step(S, { type: 'quiet', idle: q.idle, draftEmpty: q.draftEmpty }))
+}
+
+function signalOf(mine: Cycle): AbortSignal | undefined {
+  return abort?.signal
 }
 
 function totalTokens(usage: any): number {
@@ -130,17 +136,18 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
 
 // ---- prepare ----
 
-async function forkAsk($: any, prompt: string): Promise<{ text: string; tokens: number } | null> {
+async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ text: string; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await $.model.fork({ prompt }, { signal: abort?.signal })
+    if (signal?.aborted) return null
+    const r = await $.model.fork({ prompt }, { signal })
     if (r.isAnswered) return { text: r.text, tokens: totalTokens(r.usage) }
   }
   return null
 }
 
-async function forkAnswers($: any, probes: Probe[]): Promise<{ answers: Record<string, string>; tokens: number } | null> {
+async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal): Promise<{ answers: Record<string, string>; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await forkAsk($, quizPrompt(probes))
+    const r = await forkAsk($, quizPrompt(probes), signal)
     if (r === null) continue
     const a = parseAnswers(r.text, probes)
     if (a.ok) return { answers: a.value, tokens: r.tokens }
@@ -148,7 +155,7 @@ async function forkAnswers($: any, probes: Probe[]): Promise<{ answers: Record<s
   return null
 }
 
-async function gradeAll($: any, probes: Probe[], answers: Record<string, string>): Promise<Grade[] | null> {
+async function gradeAll($: any, probes: Probe[], answers: Record<string, string>, signal?: AbortSignal): Promise<Grade[] | null> {
   const fixed: Grade[] = []
   const items: { id: string; question: string; expected: string; answer: string }[] = []
   for (const p of probes) {
@@ -162,7 +169,7 @@ async function gradeAll($: any, probes: Probe[], answers: Record<string, string>
   if (items.length > 0) {
     let parsed: Grade[] | null = null
     for (let attempt = 0; attempt < 2 && parsed === null; attempt++) {
-      const r = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) }, { signal: abort?.signal })
+      const r = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) }, { signal })
       const g = parseGrades(r.isAnswered ? r.text : '', items.map((i) => i.id))
       if (g.ok) parsed = g.value
     }
@@ -187,11 +194,22 @@ async function doPrepare($: any): Promise<void> {
     n: my, map: null, kept: [], dropped: [], baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
-    restoreFailed: false, late: false, folder: '',
+    restoreFailed: false, late: false, folder: '', deadlineFired: false,
   }
   cycle = mine
   mine.folder = new Date(mine.startedAt).toISOString().replace(/[:.]/g, '-')
   abort = new AbortController()
+  const signal = abort.signal
+  // One deadline per preparation: after it the forks are aborted and the
+  // cycle ends unmeasured, for our own and foreign compactions alike.
+  void (async () => {
+    await $.clock.sleep(budgetMs)
+    if (cycle === mine && S.phase === 'PREPARE') {
+      mine.deadlineFired = true
+      abort?.abort()
+      await finishPrepared($, my, false)
+    }
+  })()
   void watchDraft($, my)
 
   try {
@@ -201,7 +219,7 @@ async function doPrepare($: any): Promise<void> {
     let validated: { kept: Probe[]; dropped: { id: string; reason: string }[] } | null = null
     let problem: string | undefined
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reply = await forkAsk($, mapPrompt(problem))
+      const reply = await forkAsk($, mapPrompt(problem), signal)
       const parsed = reply === null ? { ok: false as const, error: 'no reply' } : parseMap(reply.text)
       if (!parsed.ok) {
         problem = 'The first reply did not parse: ' + parsed.error + '. Send the whole map again as JSON only.'
@@ -220,16 +238,17 @@ async function doPrepare($: any): Promise<void> {
       validated = v
       break
     }
+    if (signal.aborted) return
     if (map === null || validated === null || cycle !== mine) return finishPrepared($, my, false)
     cycle.map = map
     cycle.kept = validated.kept
     cycle.dropped = validated.dropped
 
-    const baseline = await forkAnswers($, validated.kept)
+    const baseline = await forkAnswers($, validated.kept, signal)
     if (baseline === null || cycle !== mine) return finishPrepared($, my, false)
     cycle.answers = baseline.answers
     cycle.baselineTokens = baseline.tokens
-    const grades = await gradeAll($, validated.kept, baseline.answers)
+    const grades = await gradeAll($, validated.kept, baseline.answers, signal)
     if (grades === null || cycle !== mine) return finishPrepared($, my, false)
     cycle.baseline = grades
     const kept = dropFailedBaseline(validated.kept, grades)
@@ -238,7 +257,9 @@ async function doPrepare($: any): Promise<void> {
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
   } catch {
-    return finishPrepared($, my, false)
+    // An aborted fork rejects; the deadline killer already sent prepared
+    // false when it aborted, any other abort must still end the cycle.
+    if (!signal.aborted || !mine.deadlineFired) return finishPrepared($, my, false)
   }
 }
 
@@ -254,7 +275,8 @@ async function doCompact($: any): Promise<void> {
   const started = await $.clock.now()
   try {
     const result = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
-    if (mine && cycle === mine) {
+    if (cycle !== mine) return
+    if (mine) {
       mine.compactedMs = (await $.clock.now()) - started
       if (!('skip' in result)) {
         mine.before = result.tokensBefore ?? null
@@ -273,8 +295,9 @@ async function doQuiz($: any): Promise<void> {
   const probes = mine.kept
   const started = await $.clock.now()
   try {
-    const reply = await forkAsk($, quizPrompt(probes))
-    if (reply === null || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    const reply = await forkAsk($, quizPrompt(probes), signalOf(mine))
+    if (cycle !== mine) return
+    if (reply === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
     // Compare forks with forks: the quiz is stale when it used at least the
     // baseline quiz's input tokens, because tools and system text inflate the
     // post-compaction size.
@@ -285,9 +308,11 @@ async function doQuiz($: any): Promise<void> {
       return
     }
     const answers = parseAnswers(reply.text, probes)
-    if (!answers.ok || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
-    const grades = await gradeAll($, probes, answers.value)
-    if (grades === null || cycle !== mine) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (!answers.ok) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (cycle !== mine) return
+    const grades = await gradeAll($, probes, answers.value, signalOf(mine))
+    if (grades === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (cycle !== mine) return
     mine.answers = answers.value
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
@@ -341,8 +366,8 @@ async function doAudit($: any): Promise<void> {
       .filter((g) => g.verdict !== 'correct')
       .map((g) => mine.kept.find((p) => p.id === g.probe))
       .filter((p): p is Probe => p !== undefined)
-    const answers = await forkAnswers($, lost)
-    const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers)) ?? []
+    const answers = await forkAnswers($, lost, signalOf(mine))
+    const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers, signalOf(mine))) ?? []
     if (cycle !== mine) return
     mine.audit = auditOutcome(lost, grades)
     if (dataDir !== null) {
@@ -480,7 +505,10 @@ async function runNow($: any): Promise<void> {
   if (S.phase === 'DUE') {
     const deadline = Date.now() + 30000
     while (Date.now() < deadline && S.phase === 'DUE') {
+      const q = await quietOf($)
       await feedQuiet($)
+      // The person asked now: when the moment turns quiet, ask again.
+      if (S.phase === 'DUE' && q.idle && q.draftEmpty) await run($, step(S, { type: 'manual' }))
       await $.clock.sleep(300)
     }
   }
@@ -511,7 +539,8 @@ async function afterTurn($: any, e: any): Promise<void> {
 
 // ---- wiring ----
 
-export const register: Register = (on) => {
+export const register: Register = (on, options: any) => {
+  budgetMs = Number(options?.prepareBudgetMs) > 0 ? Number(options.prepareBudgetMs) : 90000
   on('session.start', async ($: any, e: any, next: any) => {
     S = initialState()
     cycle = null
@@ -541,7 +570,10 @@ export const register: Register = (on) => {
       return { text: 'TIDEMARK: preparing…' }
     }
     const score = lastScore === null ? 'no measured compaction yet' : 'last score ' + lastScore
-    return { text: 'TIDEMARK: ' + S.phase + ', ' + score }
+    const fill = await fillOf($)
+    const text = 'TIDEMARK: ' + S.phase + ', fill ' + (fill === null ? 'unknown' : Math.round(fill) + '%') + ', ' + score
+    $.ui.log(text)
+    return { text }
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
@@ -577,17 +609,17 @@ export const register: Register = (on) => {
     try {
       result = await next(e)
     } catch {
-      inHook = false
       await run($, step(S, { type: 'compacted', ok: false }))
+      inHook = false
       return { skip: 'compaction failed' }
     }
-    inHook = false
     if (cycle && !('skip' in result)) {
       cycle.before = result.tokensBefore ?? null
       cycle.after = result.tokensAfter ?? null
     }
     // No quiz inside the hook: a fork there still sees the old conversation.
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
+    inHook = false
     return result
   })
 
@@ -616,6 +648,12 @@ export const register: Register = (on) => {
 
   on('session.end', async ($: any, e: any, next: any) => {
     if (abort) abort.abort()
+    abort = null
+    cycleNo += 1
+    S = initialState()
+    cycle = null
+    pendingQuiz = false
+    lastQuiet = ''
     return next(e)
   })
 }

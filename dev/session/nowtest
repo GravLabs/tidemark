@@ -6,9 +6,11 @@
 # draft typed during preparation must not compact. Exits 0 or 1, always cleans up.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+name="$(basename "$0")"
+export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
 S="python3 $HERE/session.py"
 
-cleanup() { $S stop >/dev/null 2>&1 || true; }
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
 trap cleanup EXIT
 
 fail() { echo "nowtest: FAIL: $*"; exit 1; }
@@ -37,7 +39,7 @@ $S wait-kind summarize || fail "no compaction after /tidemark now"
 $S say "PROMPT-THREE audit turn" || fail "prompt three"
 $S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
 $S wait-log "TIDEMARK restore" || fail "the restore note never reached the API"
-python3 "$HERE/check-now.py" || fail "run 1 checks"
+python3 "$HERE/check-now.py" "$TIDEMARK_MANIFEST" || fail "run 1 checks"
 echo "nowtest run 1: PASS"
 $S stop || fail "stop after run 1"
 
@@ -47,11 +49,10 @@ $S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.j
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one run 2"
 $S wait-log "PROMPT-ONE" || fail "prompt one run 2 never reached the API"
 $S say "/tidemark now" || fail "tidemark now run 2"
-cp /tmp/tidemark-session-run.json /tmp/nowtest-run2.json
 sleep 1
 $S type "a draft typed during prepare" || fail "draft"
 sleep 4
-python3 "$HERE/check-draft.py" /tmp/nowtest-run2.json || fail "run 2 checks"
+python3 "$HERE/check-draft.py" "$TIDEMARK_MANIFEST" || fail "run 2 checks"
 echo "nowtest run 2: PASS"
 $S stop || fail "stop after run 2"
 
@@ -67,7 +68,7 @@ $S say "/tidemark now" || fail "tidemark now run 3"
 $S wait-kind summarize || fail "no compaction after /tidemark now run 3"
 $S say "PROMPT-THREE audit turn" || fail "prompt three run 3"
 $S wait-log "PROMPT-THREE" || fail "prompt three run 3 never reached the API"
-python3 "$HERE/check-run3.py" || fail "run 3 checks"
+python3 "$HERE/check-run3.py" "$TIDEMARK_MANIFEST" || fail "run 3 checks"
 echo "nowtest run 3: PASS"
 $S stop || fail "stop after run 3"
 

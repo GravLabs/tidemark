@@ -1,5 +1,13 @@
 {
   "name": "tidemark",
   "version": "0.0.1",
-  "description": "Measures what a session still knows after compaction and restores only what was lost."
+  "description": "Measures what a session still knows after compaction and restores only what was lost.",
+  "userConfig": {
+    "prepareBudgetMs": {
+      "type": "number",
+      "title": "Preparation budget",
+      "description": "Milliseconds a preparation may take before its forks are aborted and the cycle ends unmeasured.",
+      "default": 90000
+    }
+  }
 }

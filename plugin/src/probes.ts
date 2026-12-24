@@ -222,10 +222,9 @@ export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<strin
     if (typeof id !== 'string' || typeof answer !== 'string') {
       return { ok: false, error: `answer ${i} needs a string id and a string answer` }
     }
-    if (known.has(id)) {
-      if (Object.hasOwn(answers, id)) return { ok: false, error: `two answers for probe "${id}"` }
-      answers[id] = answer
-    }
+    if (!known.has(id)) return { ok: false, error: `answer for unknown probe "${id}"` }
+    if (Object.hasOwn(answers, id)) return { ok: false, error: `two answers for probe "${id}"` }
+    answers[id] = answer
   }
   for (const probe of probes) {
     if (!Object.hasOwn(answers, probe.id)) answers[probe.id] = 'not known'
@@ -261,9 +260,14 @@ export function quizPrompt(probes: Probe[]): string {
   const lines = probes.map((p) =>
     `- ${p.id}: ${p.question}${p.grade === 'exact' ? ' (reply with the bare value only)' : ''}`,
   )
+  // The example carries the real ids: a model that copies a placeholder id
+  // turns every right answer into "not known".
+  const example = probes.slice(0, 2).map((p) => ({ id: p.id, answer: '...' }))
   return [
     'Answer each probe below about this conversation, from what the conversation says.',
-    'Reply with JSON only, in the form { "answers": [ { "id": "p1", "answer": "..." } ] }.',
+    'Reply with JSON only, in the form { "answers": [ ' + JSON.stringify(example[0] ?? { id: 'p1', answer: '...' }) +
+      (example[1] ? ', ' + JSON.stringify(example[1]) : '') + ' ] }.',
+    'Use exactly the ids of the probes below.',
     'No tools are available. Answer exactly "not known" rather than guess.',
     'Probes:',
     ...lines,
