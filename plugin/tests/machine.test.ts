@@ -200,7 +200,7 @@ test('lost probes restore', () => {
 // ---- Rule 10: restoreAdded and AUDIT ----
 
 test('restoreAdded goes to AUDIT with no action', () => {
-  const r = step({ ...initialState(), phase: 'RESTORE' }, { type: 'restoreAdded' })
+  const r = step({ ...initialState(), phase: 'RESTORE' }, { type: 'restoreAdded', ok: true })
   expect(r.state.phase).toBe('AUDIT')
   expect(r.actions).toEqual([])
 })
@@ -264,13 +264,99 @@ test('foreignCompaction during PREPARE only takes over, no action', () => {
   expect(r.actions).toEqual([])
 })
 
-test('foreignCompaction in QUIZ, RESTORE and AUDIT records unmeasured then lets run', () => {
-  const phases: State['phase'][] = ['QUIZ', 'RESTORE', 'AUDIT']
+test('F1: foreignCompaction in QUIZ closes unmeasured and prepares a new cycle', () => {
+  const r = step({ ...initialState(), phase: 'QUIZ' }, { type: 'foreignCompaction' })
+  expect(r.state.phase).toBe('PREPARE')
+  expect(r.state.origin).toBe('foreign')
+  expect(r.actions).toEqual([{ type: 'record', measured: false }, { type: 'prepare' }])
+})
+
+test('F1: foreignCompaction in RESTORE and AUDIT keeps the graded score', () => {
+  const phases: State['phase'][] = ['RESTORE', 'AUDIT']
   for (const phase of phases) {
     const r = step({ ...initialState(), phase }, { type: 'foreignCompaction' })
-    expect(r.state.phase).toBe('COOL')
-    expect(r.actions).toEqual([{ type: 'record', measured: false }, { type: 'letRun' }])
+    expect(r.state.phase).toBe('PREPARE')
+    expect(r.state.origin).toBe('foreign')
+    expect(r.actions).toEqual([{ type: 'record', measured: true }, { type: 'prepare' }])
   }
+})
+
+test('recorded sets the trigger in any phase but only counts in COOL', () => {
+  const r = step(initialState(80), { type: 'recorded', trigger: 70 })
+  expect(r.state.trigger).toBe(70)
+  expect(r.state.phase).toBe('WATCH')
+  const s = { ...initialState(70), phase: 'COOL' as const, fill: 30 }
+  const r2 = step(s, { type: 'turnEnded', reason: 'answer', fill: 30 })
+  expect(r2.state.phase).toBe('COOL')
+  const r3 = step(r2.state, { type: 'recorded', trigger: 70 })
+  expect(r3.state.phase).toBe('WATCH')
+})
+
+test('F2: a failed restore note closes the cycle measured', () => {
+  const r = step({ ...initialState(), phase: 'RESTORE' }, { type: 'restoreAdded', ok: false })
+  expect(r.state.phase).toBe('COOL')
+  expect(r.actions).toEqual([{ type: 'record', measured: true }])
+})
+
+test('F3: audit is emitted at most once per AUDIT stay', () => {
+  let r = step({ ...initialState(), phase: 'AUDIT' }, { type: 'turnEnded', reason: 'answer', fill: 60 })
+  expect(r.actions).toEqual([{ type: 'audit' }])
+  r = step(r.state, { type: 'turnEnded', reason: 'answer', fill: 55 })
+  expect(r.actions).toEqual([])
+  r = step(r.state, { type: 'audited' })
+  expect(r.state.phase).toBe('COOL')
+  const r2 = step({ ...initialState(), phase: 'AUDIT', auditSent: true }, { type: 'turnEnded', reason: 'answer', fill: 50 })
+  expect(r2.actions).toEqual([])
+})
+
+test('F4: Esc cancels our own preparation, not a foreign one', () => {
+  const r = step({ ...initialState(), phase: 'PREPARE', origin: 'own' }, { type: 'stopped' })
+  expect(r.state.phase).toBe('DUE')
+  expect(r.actions).toEqual([{ type: 'cancelPrepare' }])
+  const s = { ...initialState(), phase: 'PREPARE' as const, origin: 'foreign' as const }
+  const r2 = step(s, { type: 'stopped' })
+  expect(r2.state.phase).toBe('PREPARE')
+  expect(r2.state.origin).toBe('foreign')
+  expect(r2.actions).toEqual([])
+})
+
+test('a draft during our own preparation cancels it, and a late prepared cannot compact', () => {
+  let r = step({ ...initialState(), phase: 'PREPARE', origin: 'own' }, { type: 'quiet', idle: true, draftEmpty: false })
+  expect(r.state.phase).toBe('DUE')
+  expect(r.actions).toEqual([{ type: 'cancelPrepare' }])
+  r = step(r.state, { type: 'prepared', ok: true })
+  expect(r.state.phase).toBe('DUE')
+  expect(r.actions).toEqual([])
+  const r2 = step({ ...initialState(), phase: 'PREPARE', origin: 'own' }, { type: 'quiet', idle: false, draftEmpty: true })
+  expect(r2.state.phase).toBe('DUE')
+  expect(r2.actions).toEqual([{ type: 'cancelPrepare' }])
+  const r3 = step({ ...initialState(), phase: 'PREPARE', origin: 'foreign' }, { type: 'quiet', idle: true, draftEmpty: false })
+  expect(r3.state.phase).toBe('PREPARE')
+  expect(r3.actions).toEqual([])
+})
+
+test('DUE with a known fill below the trigger returns to WATCH; manual stays', () => {
+  const r = step({ ...initialState(), phase: 'DUE', fill: 30 }, { type: 'turnEnded', reason: 'answer', fill: 30 })
+  expect(r.state.phase).toBe('WATCH')
+  expect(r.actions).toEqual([])
+  const m = step({ ...initialState(), idle: true, draftEmpty: false }, { type: 'manual' })
+  expect(m.state.phase).toBe('DUE')
+  const r2 = step(m.state, { type: 'turnEnded', reason: 'answer', fill: 10 })
+  expect(r2.state.phase).toBe('DUE')
+  const r3 = step(r2.state, { type: 'quiet', idle: true, draftEmpty: true })
+  expect(r3.state.phase).toBe('PREPARE')
+})
+
+test('manual in COOL works once recorded, and is ignored before', () => {
+  const before = step({ ...initialState(), phase: 'COOL', fill: 30, idle: true, draftEmpty: true }, { type: 'manual' })
+  expect(before.state.phase).toBe('COOL')
+  expect(before.actions).toEqual([])
+  const after = step({ ...initialState(), phase: 'COOL', fill: 30, recorded: true, idle: true, draftEmpty: true }, { type: 'manual' })
+  expect(after.state.phase).toBe('PREPARE')
+  expect(after.actions).toEqual([{ type: 'prepare' }])
+  const dirty = step({ ...initialState(), phase: 'COOL', fill: 30, recorded: true, idle: true, draftEmpty: false }, { type: 'manual' })
+  expect(dirty.state.phase).toBe('DUE')
+  expect(dirty.actions).toEqual([])
 })
 
 test('foreignCompaction in COMPACT changes nothing', () => {
@@ -303,7 +389,7 @@ test('a full own cycle from WATCH to WATCH', () => {
   expect(r.state.phase).toBe('QUIZ')
   r = step(r.state, { type: 'quizGraded', ok: true, lost: 1 })
   expect(r.state.phase).toBe('RESTORE')
-  r = step(r.state, { type: 'restoreAdded' })
+  r = step(r.state, { type: 'restoreAdded', ok: true })
   expect(r.state.phase).toBe('AUDIT')
   r = step(r.state, { type: 'turnEnded', reason: 'answer', fill: 40 })
   expect(r.actions).toEqual([{ type: 'audit' }])
