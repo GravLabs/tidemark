@@ -5,7 +5,8 @@ import json
 import os
 import sys
 
-with open('/tmp/tidemark-session-run.json') as f:
+path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+with open(path) as f:
     manifest = json.load(f)
 
 problems = []

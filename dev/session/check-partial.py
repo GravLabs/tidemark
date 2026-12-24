@@ -6,7 +6,8 @@ import os
 import sys
 import time
 
-with open('/tmp/tidemark-session-run.json') as f:
+path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+with open(path) as f:
     manifest = json.load(f)
 
 problems = []
@@ -26,8 +27,13 @@ if receipt is None:
 elif receipt['status'] != 'PARTIAL':
     problems.append('receipt status is ' + str(receipt['status']) + ', want PARTIAL')
 
-with open(os.path.join(manifest['state'], 'debug.log')) as fh:
-    debug = fh.read()
+deadline = time.time() + 10
+debug = ''
+while time.time() < deadline and 'still missing' not in debug:
+    with open(os.path.join(manifest['state'], 'debug.log')) as fh:
+        debug = fh.read()
+    if 'still missing' not in debug:
+        time.sleep(0.3)
 if 'still missing' not in debug:
     problems.append('no plain line naming what is still missing')
 

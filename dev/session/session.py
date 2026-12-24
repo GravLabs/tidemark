@@ -32,7 +32,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CLAUDE = os.path.expanduser('~/.local/share/claude/versions/2.1.357')
-MANIFEST = '/tmp/tidemark-session-run.json'
+MANIFEST = os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
 TIMEOUT = 60
 
 
@@ -61,8 +61,18 @@ def manifest():
 
 
 def write_manifest(data):
-    with open(MANIFEST, 'w') as f:
+    # One step: write a temp file and rename, so a reader never sees half.
+    # Every run also keeps its own file, named after its root, so concurrent
+    # runs never overwrite each other's record.
+    tmp = MANIFEST + '.tmp'
+    with open(tmp, 'w') as f:
         json.dump(data, f)
+    os.replace(tmp, MANIFEST)
+    own = MANIFEST + '.' + os.path.basename(data['root'])
+    tmp2 = own + '.tmp'
+    with open(tmp2, 'w') as f:
+        json.dump(data, f)
+    os.replace(tmp2, own)
 
 
 def log_path(m):
@@ -87,7 +97,7 @@ def wait_for(predicate, what, timeout=TIMEOUT):
     fail('timed out waiting for ' + what)
 
 
-def cmd_start():
+def cmd_start(plugin_dir=None):
     leftover = manifest()
     if leftover is not None:
         # Recover from a leftover run file when its folder is gone or its
@@ -157,7 +167,7 @@ def cmd_start():
         claude_cmd = [
             CLAUDE,
             '--model', 'claude-sonnet-5-6',
-            '--plugin-dir', plugin_copy,
+            '--plugin-dir', plugin_dir or plugin_copy,
             '--debug-file', os.path.join(state, 'debug.log'),
         ]
         env = [
@@ -304,10 +314,18 @@ def cmd_stop():
                 except ProcessLookupError:
                     pass
     shutil.rmtree(m['root'], ignore_errors=True)
+    # Delete only our own manifest, never a newer run's.
+    own = MANIFEST + '.' + os.path.basename(m['root'])
     try:
-        os.remove(MANIFEST)
+        os.remove(own)
     except OSError:
         pass
+    current = manifest()
+    if current is not None and current.get('root') == m['root']:
+        try:
+            os.remove(MANIFEST)
+        except OSError:
+            pass
     print('stopped and cleaned ' + m['root'])
 
 
@@ -331,6 +349,8 @@ command = sys.argv[1]
 rest = sys.argv[2:]
 if command == 'show':
     COMMANDS[command](rest[0] if rest else '25')
+elif command == 'start' and len(rest) > 0:
+    COMMANDS['start'](rest[0])
 elif command in ('say', 'type', 'key', 'wait-log', 'wait-kind', 'set-tokens', 'set-replies'):
     if not rest:
         fail(command + ' needs an argument')

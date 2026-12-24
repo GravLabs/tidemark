@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Gap tests for the life-cycle points: hung forks, a slow fork after a
+# cancel, no quiz inside the compaction hook, the fill percentage, an audit
+# whose first reply uses the wrong ids, and /clear during preparation.
+# Exits 0 or 1, always cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$(dirname "$HERE")")"
+name="$(basename "$0")"
+export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
+S="python3 $HERE/session.py"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
+trap cleanup EXIT
+
+fail() { echo "gaptest: FAIL: $*"; exit 1; }
+
+start() {
+  for _ in 1 2 3; do
+    $S start "$@" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+HANG="$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['hangMs']=10000; print(json.dumps(d))")"
+SLOW="$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=1500; print(json.dumps(d))")"
+REPLIES="$(cat "$HERE/replies-now.json")"
+
+# ---- G1: a fork that never answers ----
+rm -rf /tmp/gap-plugin && cp -r "$REPO/plugin" /tmp/gap-plugin && python3 - <<'EOF'
+import json
+p = '/tmp/gap-plugin/.claude-plugin/plugin.json'
+d = json.load(open(p))
+d['userConfig']['prepareBudgetMs']['default'] = 3000
+json.dump(d, open(p, 'w'), indent=2)
+EOF
+start /tmp/gap-plugin || fail "start G1"
+$S set-replies "$HANG" || fail "replies G1"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G1"
+$S wait-log "PROMPT-ONE" || fail "prompt one G1 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G1"
+$S wait-log "PROMPT-TWO" || fail "prompt two G1 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G1"
+$S wait-kind summarize || fail "no compaction after the hung preparation"
+sleep 1
+$S say "/tidemark now" || fail "second tidemark now G1"
+sleep 6
+$S say "/tidemark" || fail "tidemark alone G1"
+sleep 1
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G1 || fail "G1 checks"
+echo "gaptest G1: PASS"
+$S stop || fail "stop after G1"
+
+# ---- G2: a slow fork that lands after a cancel ----
+start || fail "start G2"
+$S set-replies "$SLOW" || fail "replies G2"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one G2"
+$S wait-log "PROMPT-ONE" || fail "prompt one G2 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G2"
+sleep 1
+$S type "a draft typed during prepare" || fail "draft G2"
+sleep 4
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G2 || fail "G2 checks"
+echo "gaptest G2: PASS"
+$S stop || fail "stop after G2"
+
+# ---- G3: after a typed /compact, no quiz before the next turn ----
+start || fail "start G3"
+$S set-replies "$REPLIES" || fail "replies G3"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G3"
+$S wait-log "PROMPT-ONE" || fail "prompt one G3 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G3"
+$S wait-log "PROMPT-TWO" || fail "prompt two G3 never reached the API"
+sleep 1
+$S say "/compact" || fail "typed /compact G3"
+$S wait-kind summarize || fail "no compaction after typed /compact G3"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three G3"
+$S wait-log "PROMPT-THREE" || fail "prompt three G3 never reached the API"
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G3 || fail "G3 checks"
+echo "gaptest G3: PASS"
+$S stop || fail "stop after G3"
+
+# ---- G4: the fill percentage ----
+start || fail "start G4"
+$S set-replies "$REPLIES" || fail "replies G4"
+$S set-tokens 183500 || fail "tokens G4"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one G4"
+$S wait-log "PROMPT-ONE" || fail "prompt one G4 never reached the API"
+sleep 1
+$S say "/tidemark" || fail "tidemark alone G4"
+sleep 1
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G4 || fail "G4 checks"
+echo "gaptest G4: PASS"
+$S stop || fail "stop after G4"
+
+# ---- G5: an audit whose first reply uses the wrong ids ----
+start || fail "start G5"
+$S set-replies "$(cat "$HERE/replies-gaps.json")" || fail "replies G5"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G5"
+$S wait-log "PROMPT-ONE" || fail "prompt one G5 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G5"
+$S wait-log "PROMPT-TWO" || fail "prompt two G5 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G5"
+$S wait-kind summarize || fail "no compaction after /tidemark now G5"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three G5"
+$S wait-log "PROMPT-THREE" || fail "prompt three G5 never reached the API"
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G5 || fail "G5 checks"
+echo "gaptest G5: PASS"
+$S stop || fail "stop after G5"
+
+# ---- G6: /clear during preparation, then a normal cycle ----
+start || fail "start G6"
+$S set-replies "$SLOW" || fail "replies G6"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G6"
+$S wait-log "PROMPT-ONE" || fail "prompt one G6 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G6"
+$S wait-log "PROMPT-TWO" || fail "prompt two G6 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G6"
+sleep 1
+$S say "/clear" || fail "clear G6"
+sleep 2
+# Wait for the machine to settle after the clear before the next command.
+for _ in $(seq 1 10); do
+  $S say "/tidemark" >/dev/null || true
+  sleep 1
+  M=$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['state'])" 2>/dev/null)
+  [ -n "$M" ] && grep -q "TIDEMARK: WATCH" "$M/debug.log" && break
+done
+$S say "PROMPT-THREE after clear" || fail "prompt three G6"
+$S wait-log "PROMPT-THREE" || fail "prompt three G6 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now after clear G6"
+$S wait-kind summarize || fail "no compaction after /clear G6"
+sleep 1
+$S say "PROMPT-FOUR audit turn" || fail "prompt four G6"
+$S wait-log "PROMPT-FOUR" || fail "prompt four G6 never reached the API"
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G6 || fail "G6 checks"
+echo "gaptest G6: PASS"
+$S stop || fail "stop after G6"
+
+# ---- G7: a quiz that never answers ----
+start || fail "start G7"
+$S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['emptyQuiz']=True; print(json.dumps(d))")" || fail "replies G7"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G7"
+$S wait-log "PROMPT-ONE" || fail "prompt one G7 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G7"
+$S wait-log "PROMPT-TWO" || fail "prompt two G7 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G7"
+$S wait-kind summarize || fail "no compaction after /tidemark now G7"
+sleep 1
+$S say "/tidemark now" || fail "second tidemark now G7"
+$S wait-kind summarize || fail "no second compaction G7"
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G7 || fail "G7 checks"
+echo "gaptest G7: PASS"
+$S stop || fail "stop after G7"
+
+echo "gaptest: PASS"
+exit 0

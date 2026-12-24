@@ -8,7 +8,7 @@
   },
   "grader": {
     "1": "{\"grades\": [{\"id\": \"p1\", \"verdict\": \"correct\"}, {\"id\": \"p2\", \"verdict\": \"correct\"}, {\"id\": \"p3\", \"verdict\": \"correct\"}, {\"id\": \"p5\", \"verdict\": \"wrong\"}]}",
-    "2": "{\"grades\": [{\"id\": \"p1\", \"verdict\": \"correct\"}, {\"id\": \"p2\", \"verdict\": \"correct\"}, {\"id\": \"p3\", \"verdict\": \"correct\"}, {\"id\": \"p5\", \"verdict\": \"wrong\"}]}"
+    "2": "{\"grades\": [{\"id\": \"p1\", \"verdict\": \"correct\"}, {\"id\": \"p2\", \"verdict\": \"correct\"}, {\"id\": \"p3\", \"verdict\": \"correct\"}]}"
   },
   "tokensBefore": "20000",
   "tokensAfter": "5000",

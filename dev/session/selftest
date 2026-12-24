@@ -4,9 +4,11 @@
 # the summary and not the first prompt. Exits 0 or 1 and always cleans up.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+name="$(basename "$0")"
+export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
 S="python3 $HERE/session.py"
 
-cleanup() { $S stop >/dev/null 2>&1 || true; }
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
 trap cleanup EXIT
 
 fail() { echo "selftest: FAIL: $*"; exit 1; }
@@ -20,6 +22,6 @@ $S say "/compact" || fail "say /compact"
 $S wait-kind summarize || fail "no summary request after /compact"
 $S say "PROMPT-THREE after compact" || fail "say prompt three"
 $S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
-python3 "$HERE/check-log.py" || fail "log check"
+python3 "$HERE/check-log.py" "$TIDEMARK_MANIFEST" || fail "log check"
 echo "selftest: PASS"
 exit 0
