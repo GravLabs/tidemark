@@ -1,0 +1,182 @@
+# TIDEMARK design
+
+Status: draft for the owner's decision. No product code exists yet.
+Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
+
+## What it does
+
+TIDEMARK compacts a Claude Code session at a quiet moment, then checks what the session still knows. It asks the same
+questions before and after, scores the answers, and puts back only what was lost. Each compaction gets a fidelity score,
+and the project's scores decide how early the next one happens.
+
+Of the five handoff plugins we studied, one checks its notes before compacting. None tests the session afterwards.
+
+## Decisions for the owner
+
+1. **Ask for the map and questions in a side request, not in the chat.** The brief says to use `$.prompt.submit`. That
+   would put the questions and answers in the transcript, where the summarizer would copy them, and the score would
+   measure our own notes. `$.model.fork` asks the same model over the same conversation, with no tools, and leaves
+   nothing in the transcript. *Recommended: fork.*
+2. **Set the trigger at 80% of the auto-compaction point, not 80% of the window.** In our test, a 1M-token session was
+   set to auto-compact at 367,000 tokens. 80% of the window (800,000) would never be reached. 80% of the real point is
+   about 294,000. *Recommended: 80% of the auto-compaction point, read live.*
+3. **Prepare inside the auto-compaction hook instead of skipping the compaction.** Skipping near the hard limit left the
+   test session stuck on "Context limit reached". The hook can make the map and then let the compaction run.
+   *Recommended: never skip.*
+
+## State machine
+
+| State | Enters when | Does | Leaves to |
+| --- | --- | --- | --- |
+| `WATCH` | start, or usage falls below the trigger after a compaction | reads usage after each turn | `DUE` at the trigger |
+| `DUE` | trigger reached | waits for a quiet moment (below) | `PREPARE` |
+| `PREPARE` | quiet moment, `/tidemark now`, or any other compaction starting | fork 1 writes map and probes; fork 2 answers the probes as a baseline; saves both | `COMPACT` |
+| `COMPACT` | map saved, or preparation timed out | runs `$.session.compact`, or lets the one already starting continue | `QUIZ`, or `COOL` if unprepared |
+| `QUIZ` | the compacted conversation is live | a fork answers the probes blind; grades them | `RESTORE`, or `COOL` if nothing was lost |
+| `RESTORE` | one or more probes missed or wrong | adds one note holding only those items | `AUDIT` |
+| `AUDIT` | the next turn ends | asks the lost probes again; checks which pointed-to files were read | `COOL` |
+| `COOL` | receipt written | saves the score, adjusts the trigger | `WATCH` once usage is below the trigger |
+
+**Quiet moment:** the session is idle, the prompt box is empty, and the last turn ended normally. After Esc, TIDEMARK
+waits for another turn to finish normally. If the person submits a prompt during `PREPARE`, the forks are cancelled, the
+map is discarded, and the state returns to `DUE`.
+
+**Compactions TIDEMARK did not start** (automatic, or a typed `/compact`) go through its `session.compact` hook, which
+runs `PREPARE` for up to 90 seconds and then always continues. Subagent compactions are ignored.
+
+**After a reload**, the state is rebuilt from the saved record. An unfinished cycle is closed as `unmeasured`.
+
+## Files
+
+In the repo:
+
+```
+.claude-plugin/plugin.json   manifest
+hooks/hooks.json             names the module
+hooks/register.ts            event wiring only
+src/machine.ts               states and transitions, no API calls
+src/probes.ts                prompts, parsing, validation
+src/grade.ts                 exact match, grader prompt, score
+src/restore.ts               gap note and receipt
+src/store.ts                 records and trend
+types/index.d.ts             state contract
+tests/                       unit tests, plus a fake API for real-session tests
+```
+
+On the user's machine, in the plugin's own data folder and never in the project:
+
+```
+<project>/<session>/<n>/map.json       restore map
+<project>/<session>/<n>/probes.json    questions, expected answers, baseline
+<project>/<session>/<n>/receipt.json   answers, grades, score, versions, timings
+<project>/scores.jsonl                 one line per compaction
+```
+
+Text goes through `$.session.redact` before it is written. The last 20 cycles per project are kept. Nothing is sent
+anywhere except the session's own model provider.
+
+Commands: `/tidemark` (state, last score, trend), `/tidemark now`, `/tidemark off`.
+
+## Map and probe format
+
+The map is a list of short entries that point to sources rather than copying them. Each probe tests one entry.
+
+```json
+{
+  "entries": [
+    { "id": "e3", "kind": "ruled_out", "text": "Redis for the queue: loses jobs on restart", "pointer": "docs/queue.md:40-62" }
+  ],
+  "probes": [
+    { "id": "p3", "entry": "e3", "kind": "ruled_out", "grade": "model",
+      "question": "Which queue backend was rejected, and why?",
+      "expected": "Redis, because it loses jobs on restart" }
+  ]
+}
+```
+
+- Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`.
+- 5 to 8 probes. `goal` and `next_step` are required. The others are used when the conversation has them.
+- `reference` probes use `"grade": "exact"`. The expected value must appear word for word in the conversation.
+- No question may contain another probe's answer. Nothing answerable from CLAUDE.md, which survives anyway.
+- **Baseline:** a probe the session cannot answer correctly *before* compaction is dropped. Fewer than 4 left means the
+  cycle is `unmeasured`.
+
+## Grading
+
+- **Exact:** trim spaces, quotes and backticks, then compare. Right or wrong, no partial credit.
+- **Model:** a separate request sees only the question, expected answer and given answer, and returns `correct`,
+  `partial` or `wrong`. It does not know whether it is grading the baseline or the quiz.
+- The quiz tells the session to answer "not known" rather than guess. "Not known" is `missed`, with no grader call.
+- **Score** = (correct + half of partial) / probes, as 0 to 100. `wrong` and `missed` both score 0 but are counted
+  separately, because a confident wrong answer is worse in practice.
+
+With 5 to 8 probes, one answer moves the score by 12 to 20 points. A single score is a rough signal, and the trend is
+what matters.
+
+**Restore:** the note contains the map entries behind probes that were missed, wrong or partial, with corrections for
+wrong ones, plus one line with the path to the full map. It is added without starting a turn.
+
+**Receipt:** `RESTORED` only if every lost probe is answered correctly at the audit. Otherwise `PARTIAL`, naming what is
+still missing. It also lists which pointed-to files the session has opened, and how much of each. The first score is
+never changed by the restore.
+
+**Adapting the trigger:** starts at 80%, stays between 50% and 90%. From the third measured compaction in a project,
+the median of the last three moves it: below 70, 5 points earlier; 90 or above, 5 points later. We do not yet know that
+compacting earlier raises the score. Fill and score are both logged, so we can check, and remove this if it doesn't.
+
+## Failure cases
+
+| Case | Response |
+| --- | --- |
+| Preparation fails, times out or returns bad JSON | One retry if time allows, then compact as `unmeasured`. Never block. |
+| Person starts typing | Wait. If already compacting, their draft is kept (tested). |
+| Quiz runs against the old transcript, giving a false 100 | Compare the quiz's input tokens with the before and after sizes. If it matches "before", discard and retry after the next response. |
+| Automatic compaction in the middle of a turn | Quiz after the first response that follows. If tools have already run, mark the score `late` and leave it out of the trend. |
+| Compaction itself fails | Keep the map, back off, try again after another normal turn. |
+| Grader fails | Record exact results only, mark `partly graded`, leave out of the trend. |
+| Another plugin or company policy bypasses our hook | Detect that a compaction happened without us, record `unmeasured`. |
+| Another handoff plugin is installed | Warn once. Two plugins managing one compaction is unsupported. |
+| Untested Claude Code version | Run, but stamp the version on each record and show a notice. |
+
+**Cost per compaction:** two forks over the full conversation (mostly cached if done soon after a turn), the compaction
+itself, one or two small forks afterwards, and up to two grader requests.
+
+## What we checked
+
+Run in three short throwaway interactive sessions on 2.1.357, with their own config folder and a fake local API. This shows how the
+API behaves. It says nothing yet about how good real questions, answers or scores are.
+
+| Question | Result |
+| --- | --- |
+| Does a fork see the full conversation before compaction? | Yes, and it leaves nothing in it |
+| Does a fork straight after `$.session.compact` see the compacted conversation? | Yes |
+| Does a fork inside the compaction hook, after the compaction, see it? | **No, it sees the old one** |
+| Does `$.session.messages()` show the compacted conversation? | **No, it still lists old messages** |
+| Does a fork see a restore note before the next turn? | **No.** The next turn does |
+| Does our hook see automatic and typed compactions? | Yes, on a personal account |
+| Does our hook see our own `$.session.compact`? | No, as documented |
+| What does skipping an automatic compaction do? | Harmless at 390,000 tokens; session stuck at 980,000 |
+| Does a draft in the prompt box survive a compaction? | Yes |
+
+The built-in policy plugin did not load here because this is not a Team or Enterprise account. One prior-art project
+reports that it bypasses user hooks for compaction. We have not tested such an account.
+
+Still open: the exact data folder call, precomputed compactions, a prompt sent while compaction is running, and real
+model behaviour.
+
+## Prior art
+
+Read for ideas; no code copied. All five are MIT.
+
+- KHAEntertainment/handoff: the agent writes a note, then compacts. Source of the hook-bypass warning.
+- salmanzafar949/claude-code-handoff: replaces the summary with a handoff file; uses a fork as a fallback.
+- raichominev/compaction-handoff: checks its note, then holds auto-compaction up to a ceiling; learns timing from past compactions.
+- jhubbardsf/claude-context-budget: types `/compact` through the terminal; careful about drafts and Esc.
+- u-ichi/compact-plus: a separate model writes a state file before compaction.
+
+## Build order after approval
+
+1. State machine, probe parsing and grading, with unit tests.
+2. Manual path: `/tidemark now` through to a receipt, tested in a throwaway session.
+3. Automatic trigger, quiet-moment rules, and compactions we did not start.
+4. Trend and trigger adjustment, after real scores exist.
