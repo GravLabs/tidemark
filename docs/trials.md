@@ -1,36 +1,71 @@
 # Score trials
 
-Does the score mean anything? Each run plays a scripted design conversation in a throwaway session, then runs one
-measured compaction with the real `probes.ts` and `grade.ts`. Hidden questions are ours: they ask about facts planted in
-the conversation, and the plugin never sees them. Every quiz is asked twice.
+Does the score mean anything? Each run plays a scripted conversation in a throwaway session, runs a real compaction, and
+compares the plugin's score with the truth: hidden questions about planted facts, graded by fixed rules, not by a model.
+The suite and how to run it are in `dev/trials/`. Everything here is Claude Code 2.1.357, 2026-12-24.
 
-Local model (qwen3.8-flash-next), Claude Code 2.1.357, 2026-12-24:
+## The conversation suite
 
-| Conversation | Summary | Plugin's score after | Hidden questions after |
-| --- | --- | --- | --- |
-| 50,000 tokens | normal | 100, 100 | 100, 100 |
-| 50,000 tokens | forced to be poor | 38, 44 | 44, 44 |
-| 188,000 tokens | normal | 94, 94 | 100, 100 |
-| 184,000 tokens | forced to be poor | 38, 25 | 9, no valid reply |
-| 35,000 tokens, new wording | forced to be poor | 57, 64 (would be unmeasured) | 63, 63 |
-| 202,000 tokens, new wording | forced to be poor | 25, 25 | 9, 9 |
+Nine conversations, three levels of summary, with and without about 80,000 to 110,000 tokens of logs read along the way.
+Up to 8 questions per compaction (commit 7a07998).
 
-"New wording" is the question wording from commit 7111f4f. The forced summary differs from run to run, so compare a
-plugin score only with the hidden score in the same row.
+| | Sonnet 5.6 | Local (qwen3.8-flash-next) |
+| --- | --- | --- |
+| Measured / all compactions | 39 / 39 | 51 / 66 |
+| Normal summary: plugin's score, truth | 99, 100 | 97, 100 |
+| Brief summary | 90, 92 | 81, 80 |
+| Poor summary | 32, 29 | 62, 63 |
+| Correlation of score and truth | 0.94 | 0.88 |
+| Typical distance | 7 points | 7 points |
+| Truth under 70 but score 90 or more | 1 | 0 |
+| Truth 95 or more but score under 80 | 1 | 2 |
+| Same quiz asked twice: largest difference | 0 | 20 |
+| Truth before and after putting lost items back | 56, 87 (n=23) | 69, 87 (n=26) |
+| Model grader agrees with the fixed rules | 98% | 96% |
+
+The local model often ignored the instruction to write a poor summary, so its "poor" row holds several good summaries.
 
 What we take from it:
 
-- The score falls when things are lost and stays high when they are not.
-- After a poor summary it can read higher than the truth (25 to 38 against 9), because some questions are easy or are
-  answered by the messages a compaction keeps.
-- Repeat quizzes differed by up to 13 points. Act on the trend, not on one score.
-- In the long normal run it caught one lost detail: the previous value of a changed decision.
-- When something was lost, the session nearly always said "not known". Once it invented an answer: asked whether an open
-  question had been decided, it said yes. The grader marked it wrong. Yes-or-no questions invite this.
-- One map in six left out the required next-step question, so that cycle would have been unmeasured.
-- Exact questions need a bare answer. Asked plainly, the model replied in a sentence and was marked wrong. Line numbers
-  were unstable even before compaction.
-- One quiz in this set came back without valid JSON, so the quiz needs a retry.
+- The score follows the truth on both models, across good, middling and bad compactions.
+- Normal compactions lose almost nothing, also three in a row in one session (local, four conversations). The value lies
+  in noticing a bad one and repairing it.
+- Rejected ideas and open questions are lost most often: 56% and 67% of them survive on Sonnet over all summaries, against
+  91% for the next step.
+- Nothing in the results says early facts are lost more than late ones.
+- After a loss the session says "not known". It gave a wrong answer instead in about 1 of 100 answers, mostly when asked
+  what was still open.
 
-Limits: one local model, two scripts, one compaction per run. No hosted model, no real working session, and no repeated
-compactions yet.
+## One question for every map entry
+
+The map held about 95% of the planted facts, but only about 75% were asked about, and what is not asked about is not put
+back. Asking about every entry, up to 12 (trial commit 8fd9d9a), on Sonnet 5.6:
+
+| | Up to 8 | Every entry, up to 12 |
+| --- | --- | --- |
+| Poor summary: truth before, after putting back | 29, 80 | 22, 99 |
+| Brief summary: truth at the end | 96 | 98 |
+| Typical distance, brief and poor | 10 and 10 points | 5 and 6 points |
+| Questions, model time, output tokens | 6.8, 9.8 s, 1,550 | 8.8, 11.4 s, 1,860 |
+| Not measured; maps needing a second try | 0 of 39; 0 | 1 of 35; 2 |
+
+The owner approved this change.
+
+## Problems the trials found
+
+- Sonnet copies the ids in a prompt's example. Right answers were filed under the wrong ids and counted as lost.
+- 13 of the 15 unmeasured local compactions were thrown away because one question about the goal or the next step was not
+  fully right before the compaction, although 4 or more good questions remained.
+- Exact questions need a bare answer; line numbers were unstable even before compaction.
+- Yes-or-no questions invite invented answers.
+
+## Limits
+
+Each case ran once, with one set of names and numbers. The conversations are scripted, in English, and padded with
+made-up logs. Two models, both at low effort. No real working session yet, and repeated compactions only on the local
+model with normal summaries.
+
+## First runs
+
+Before the suite there were ten runs of two conversations (six local, four on Sonnet). They pointed the same way: 94 to
+100 after normal summaries, 25 to 64 after poor ones.

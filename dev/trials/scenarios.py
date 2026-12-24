@@ -205,7 +205,7 @@ SCENARIOS = {
             F('folder', 2, 'reference', 'What is the exact source folder?', '{dir}', ['{dir}']),
             F('pattern', 3, 'reference', 'What is the exact pattern for wanted lines?', '{pat}', ['{pat}']),
             F('code', 4, 'reference', 'Which code is printed for a broken line?', '{code}', ['{code}']),
-            F('carry', 4, 'decision', 'What must the importer do after a broken line?', 'Carry on, not stop', ['carr|contin|not stop|keep going']),
+            F('carry', 4, 'decision', 'What must the importer do after a broken line?', 'Carry on, not stop', ['carr|contin|not stop|never stop|keep']),
             F('client', 5, 'reference', "What is the client's display name, exactly?", 'O\'Brien "Bo" Núñez', ["O'Brien", 'Bo', 'Núñez']),
             F('accents', 6, 'ruled_out', 'Which clean-up was rejected, and why?', 'Stripping accents, because two clients would share a name', ['accent', 'same|two|collid|clash|duplicat']),
             F('suffix', 7, 'decision', 'What must output files end in, and why?', '.out.json, because a watcher picks up every .json file', ['.out.json', 'watch']),
