@@ -54,6 +54,31 @@ test('parseMap accepts JSON inside surrounding prose', () => {
   expect(r.ok).toBe(true)
 })
 
+test('parseAnswers fails on two answers to one id, ignores unknown ids (point 2)', () => {
+  const probes = [probe('p1', 'e'), probe('p2', 'e')]
+  const r = parseAnswers('{"answers": [{"id": "p1", "answer": "a"}, {"id": "p1", "answer": "b"}]}', probes)
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.error).toContain('p1')
+  const r2 = parseAnswers('{"answers": [{"id": "p1", "answer": "a"}, {"id": "zz", "answer": "b"}]}', probes)
+  expect(r2.ok).toBe(true)
+  if (r2.ok) expect(r2.value).toEqual({ p1: 'a', p2: 'not known' })
+})
+
+test('parseMap finds the object after a decoy brace (point 4)', () => {
+  const r = parseMap('Using {x} as the key: ' + GOOD_JSON)
+  expect(r.ok).toBe(true)
+  const r2 = parseMap('prefix {not json} middle {also not} ' + GOOD_JSON + ' tail')
+  expect(r2.ok).toBe(true)
+})
+
+test('parseMap rejects a probe whose kind differs from its entry\'s kind (point 5)', () => {
+  const r = parseMap(
+    '{"entries": [{"id": "e1", "kind": "goal", "text": "a"}], "probes": [{"id": "p1", "entry": "e1", "kind": "next_step", "grade": "model", "question": "q", "expected": "e"}]}',
+  )
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.error).toContain('p1')
+})
+
 test('parseMap accepts JSON followed by prose containing a brace (review F3)', () => {
   const r = parseMap('{"entries": [], "probes": []} see {note}')
   expect(r.ok).toBe(true)

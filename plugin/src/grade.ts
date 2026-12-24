@@ -39,10 +39,6 @@ export function gradeExact(probe: Probe, answer: string): Grade {
 }
 
 export function graderPrompt(items: { id: string; question: string; expected: string; answer: string }[]): string {
-  const lines = items.map(
-    (item) =>
-      `- id: ${item.id}\n  question: ${item.question}\n  expected: ${item.expected}\n  answer: ${item.answer}`,
-  )
   return [
     'Grade each item below. For every item, decide whether the given answer is correct,',
     'partially correct, or wrong compared with the expected answer.',
@@ -50,7 +46,7 @@ export function graderPrompt(items: { id: string; question: string; expected: st
     'Reply with JSON only, in the form { "grades": [ { "id": "p1", "verdict": "correct" } ] }.',
     'The verdict must be one of "correct", "partial" or "wrong". One grade per id, no extras.',
     'Items:',
-    ...lines,
+    JSON.stringify(items),
   ].join('\n')
 }
 
@@ -75,6 +71,7 @@ export function parseGrades(text: string, ids: string[]): Parsed<Grade[]> {
     if (typeof verdict !== 'string' || !VERDICTS.includes(verdict as Verdict)) {
       return { ok: false, error: `grade "${id}" has verdict ${JSON.stringify(verdict)}; use correct, partial or wrong` }
     }
+    if (byId.has(id)) return { ok: false, error: `two grades for probe "${id}"` }
     byId.set(id, verdict as Verdict)
   }
 
@@ -111,7 +108,7 @@ export function dropFailedBaseline(probes: Probe[], grades: Grade[]): Probe[] {
   return probes.filter((p) => correct.has(p.id))
 }
 
-/** True when the quiz's input size is nearer to the size before than after the compaction. */
+/** True when the quiz's input size is nearer to the size before than after the compaction. A tie is stale: we cannot tell. */
 export function isStaleQuiz(quizInputTokens: number, before: number, after: number): boolean {
-  return Math.abs(quizInputTokens - before) < Math.abs(quizInputTokens - after)
+  return Math.abs(quizInputTokens - before) <= Math.abs(quizInputTokens - after)
 }
