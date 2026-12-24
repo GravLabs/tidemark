@@ -11,7 +11,7 @@ export type Receipt = {
   answers: Record<string, string>
   audit: { status: 'RESTORED' | 'PARTIAL'; missing: string[] } | null
   versions: { claudeCode: string; model: string }
-  tokens: { before: number | null; after: number | null; quizInput: number | null }
+  usage: { before: number | null; after: number | null; quizInput: number | null }
   timings: { preparedMs: number | null; compactedMs: number | null; quizMs: number | null }
   dropped: { id: string; reason: string }[]
 }
@@ -33,8 +33,8 @@ export function scoreLine(receipt: Receipt): string {
     missed: receipt.score.missed,
     model: receipt.versions.model,
     claudeCode: receipt.versions.claudeCode,
-    tokensBefore: receipt.tokens.before,
-    tokensAfter: receipt.tokens.after,
+    tokensBefore: receipt.usage.before,
+    tokensAfter: receipt.usage.after,
   })
 }
 

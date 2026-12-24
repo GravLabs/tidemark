@@ -20,6 +20,13 @@ so it never ships.
   the request log that the request after the compaction holds the summary and
   not the first prompt. Exits 0 or 1 and always cleans up.
 - `check-log.py` — the log check `selftest` uses.
+- `nowtest` — the session test for the `/tidemark now` path: run 1 checks a
+  measured cycle with one lost item (score below 100, one restore note holding
+  only that item, a RESTORED receipt after the next turn, no question or answer
+  text in the summary request); run 2 checks that a draft typed during
+  preparation stops the compaction. `replies-now.json` scripts the fake API's
+  map, quiz and grader replies; `check-now.py` and `check-draft.py` do the
+  checking.
 
 ## Running
 

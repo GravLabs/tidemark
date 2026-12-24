@@ -232,9 +232,11 @@ async function doRestore($: any): Promise<void> {
   const note = gapNote(cycle.map, cycle.grades ?? [], dir + '/map.json')
   const redacted = await $.session.redact(note)
   const lost = (cycle.grades ?? []).filter((g) => g.verdict !== 'correct')
+  // A "system" notice is never read by the model; the note must ride the next
+  // turn, so it goes in as a user row, appended without starting a turn.
   const result = await $.session.append({
     message: {
-      type: 'system',
+      type: 'user',
       name: 'tidemark.restore',
       content: [{ type: 'text', text: redacted }],
       data: { n: cycle.n, lost: lost.map((g) => g.probe) },
@@ -281,7 +283,7 @@ async function doRecord($: any): Promise<void> {
     answers: cycle.answers,
     audit: cycle.audit,
     versions: { claudeCode: version.version, model },
-    tokens: { before: cycle.before, after: cycle.after, quizInput: null },
+    usage: { before: cycle.before, after: cycle.after, quizInput: null },
     timings: { preparedMs: cycle.preparedMs, compactedMs: cycle.compactedMs, quizMs: cycle.quizMs },
     dropped: cycle.dropped,
   }
@@ -305,6 +307,14 @@ async function doRecord($: any): Promise<void> {
 
 async function runNow($: any): Promise<void> {
   await run($, step(S, { type: 'manual' }))
+  if (S.phase === 'DUE') {
+    // The moment was not quiet yet; wait for one instead of giving up.
+    const deadline = Date.now() + 30000
+    while (Date.now() < deadline && S.phase === 'DUE') {
+      await feedQuiet($)
+      await $.clock.sleep(300)
+    }
+  }
   if (S.phase === 'DUE') {
     $.ui.log('TIDEMARK: waiting for a quiet moment; the prompt box is not empty.')
   }
@@ -336,7 +346,9 @@ export const register: Register = (on) => {
   on('command.run', { command: 'tidemark' }, async ($: any, e: any) => {
     const args = String(e.args ?? '').trim()
     if (args === 'now') {
-      void $.clock.sleep(500).then(() => runNow($))
+      void $.clock.sleep(500).then(() =>
+        runNow($).catch((e: unknown) => $.ui.log('TIDEMARK: ' + String(e))),
+      )
       return { text: 'TIDEMARK: preparing…' }
     }
     const score = lastScore === null ? 'no measured compaction yet' : 'last score ' + lastScore
@@ -348,6 +360,10 @@ export const register: Register = (on) => {
     if (e.agentId !== undefined) return result
     await run($, step(S, { type: 'turnEnded', reason: e.reason, fill: await fillOf($) }))
     if (e.reason !== 'answer') await run($, step(S, { type: 'stopped' }))
+    await feedQuiet($)
+    // The session can still report busy a moment after the turn ends; feed
+    // quiet again once it has settled.
+    await $.clock.sleep(700)
     await feedQuiet($)
     if (pendingQuiz && S.phase === 'QUIZ') {
       pendingQuiz = false

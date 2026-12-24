@@ -20,6 +20,7 @@ import http.server
 import itertools
 import json
 import os
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--state', required=True)
@@ -34,6 +35,18 @@ DEFAULT_REPLIES = {
     'summarize': '<analysis>a</analysis><summary>SUMMARYMARK the work so far</summary>',
     'fork': 'forkreply',
 }
+
+# Fork replies can be a plain string or an object keyed by the occurrence
+# count of that marker ("1", "2", ...), with "default" as the fallback.
+FORK_COUNTS = {}
+
+
+def pick_fork(value, key):
+    if isinstance(value, dict):
+        n = FORK_COUNTS.get(key, 0) + 1
+        FORK_COUNTS[key] = n
+        return value.get(str(n), value.get('default', ''))
+    return value
 
 
 def read_control(name):
@@ -54,7 +67,9 @@ def replies():
         return dict(DEFAULT_REPLIES)
     out = dict(DEFAULT_REPLIES)
     for key, value in data.items():
-        out[key] = str(value)
+        # Keep dicts and numbers as they are: a reply keyed by occurrence
+        # count must stay a dict for pick_fork.
+        out[key] = value
     return out
 
 
@@ -90,7 +105,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get('content-length', 0))
-        data = json.loads(self.rfile.read(length) or b'{}')
+        raw = self.rfile.read(length) or b'{}'
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {}
+        with open(LOG, 'a') as f:
+            f.write(json.dumps({'i': 0, 'kind': 'raw', 'path': self.path, 'keys': sorted(data.keys())}) + '\n')
+        try:
+            self.handle_post(data)
+        except Exception as e:
+            with open(LOG, 'a') as f:
+                f.write(json.dumps({'i': 0, 'kind': 'error', 'error': str(e)}) + '\n')
+
+    def handle_post(self, data):
         if 'count_tokens' in self.path:
             tokens = read_control('tokens')
             try:
@@ -104,14 +132,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
         messages = data.get('messages', [])
         texts = user_texts(messages)
         all_text = json.dumps(messages)
-        last = texts[-1] if texts else ''
-        if 'QUIZ-' in last:
+        # The prompt is not always the last user message: the engine appends
+        # reminder rows after it. Classify on every user message.
+        joined = ' '.join(texts)
+        if 'QUIZ-' in joined or 'restore map' in joined or 'not known' in joined:
             kind = 'fork'
-        elif 'summary' in last.lower() and 'detailed' in last.lower():
+        elif 'Grade each item' in joined:
+            kind = 'grader'
+        elif 'summary' in joined.lower() and 'detailed' in joined.lower():
             kind = 'summarize'
         else:
             kind = 'turn'
-        text = replies()[kind]
+        all_replies = replies()
+        if kind == 'grader':
+            text = pick_fork(all_replies.get('grader', '{"grades": []}'), 'grader')
+        elif kind == 'fork':
+            delay = all_replies.get('delayMs')
+            if delay:
+                time.sleep(float(delay) / 1000.0)
+            if 'restore map' in joined:
+                text = pick_fork(all_replies.get('map', all_replies['fork']), 'map')
+            elif 'not known' in joined:
+                phase = 'After' if 'SUMMARYMARK' in all_text else 'Before'
+                text = pick_fork(all_replies.get('quiz' + phase, all_replies['fork']), 'quiz-' + phase.lower())
+            else:
+                text = all_replies['fork']
+        else:
+            text = all_replies[kind]
 
         record = {
             'i': next(counter),
@@ -122,6 +169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'stream': bool(data.get('stream')),
             'user_texts': texts,
             'summary_present': 'SUMMARYMARK' in all_text,
+            'reply': text[:400],
         }
         with open(LOG, 'a') as f:
             f.write(json.dumps(record) + '\n')

@@ -201,6 +201,15 @@ def cmd_say(text):
     tmux(['-L', m['tmux'], 'send-keys', '-t', 's', 'Enter'])
 
 
+def cmd_type(text):
+    m = manifest()
+    if m is None:
+        fail('no run recorded')
+    r = tmux(['-L', m['tmux'], 'send-keys', '-t', 's', '-l', text])
+    if r.returncode != 0:
+        fail('send-keys failed: ' + r.stderr.strip())
+
+
 def cmd_key(key):
     m = manifest()
     if m is None:
@@ -223,7 +232,7 @@ def cmd_wait_log(text):
     m = manifest()
     if m is None:
         fail('no run recorded')
-    wait_for(lambda: any(text in t for rec in log_records(m) for t in rec['user_texts']),
+    wait_for(lambda: any(text in t for rec in log_records(m) for t in rec.get('user_texts', [])),
              'request holding ' + repr(text))
     print('logged: ' + text)
 
@@ -289,6 +298,7 @@ def cmd_stop():
 COMMANDS = {
     'start': cmd_start,
     'say': cmd_say,
+    'type': cmd_type,
     'key': cmd_key,
     'show': cmd_show,
     'wait-log': cmd_wait_log,
@@ -305,7 +315,7 @@ command = sys.argv[1]
 rest = sys.argv[2:]
 if command == 'show':
     COMMANDS[command](rest[0] if rest else '25')
-elif command in ('say', 'key', 'wait-log', 'wait-kind', 'set-tokens', 'set-replies'):
+elif command in ('say', 'type', 'key', 'wait-log', 'wait-kind', 'set-tokens', 'set-replies'):
     if not rest:
         fail(command + ' needs an argument')
     COMMANDS[command](rest[0])

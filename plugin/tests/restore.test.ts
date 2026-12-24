@@ -86,7 +86,7 @@ test('scoreLine is one JSON line with the score and the versions', () => {
     answers: {},
     audit: null,
     versions: { claudeCode: '2.1.357', model: 'claude-sonnet-5-6' },
-    tokens: { before: 1000, after: 400, quizInput: 410 },
+    usage: { before: 1000, after: 400, quizInput: 410 },
     timings: { preparedMs: 10, compactedMs: 20, quizMs: 5 },
     dropped: [],
   }
@@ -104,7 +104,7 @@ test('recordFiles writes the map, the kept probes and the receipt', () => {
     answers: {},
     audit: null,
     versions: { claudeCode: '2.1.357', model: 'm' },
-    tokens: { before: null, after: null, quizInput: null },
+    usage: { before: null, after: null, quizInput: null },
     timings: { preparedMs: null, compactedMs: null, quizMs: null },
     dropped: [{ id: 'p9', reason: 'empty question' }],
   }
