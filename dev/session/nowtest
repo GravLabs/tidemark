@@ -13,13 +13,23 @@ trap cleanup EXIT
 
 fail() { echo "nowtest: FAIL: $*"; exit 1; }
 
+# A start can lose a race with the previous run's teardown; retry it.
+start() {
+  for _ in 1 2 3; do
+    $S start && return 0
+    sleep 1
+  done
+  return 1
+}
+
 REPLIES="$(cat "$HERE/replies-now.json")"
 
 # ---- run 1: the measured cycle ----
-$S start || fail "start"
+start || fail "start"
 $S set-replies "$REPLIES" || fail "replies"
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one"
 $S wait-log "PROMPT-ONE" || fail "prompt one never reached the API"
+sleep 1
 $S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two"
 $S wait-log "PROMPT-TWO" || fail "prompt two never reached the API"
 $S say "/tidemark now" || fail "tidemark now"
@@ -32,7 +42,7 @@ echo "nowtest run 1: PASS"
 $S stop || fail "stop after run 1"
 
 # ---- run 2: a draft during preparation must not compact ----
-$S start || fail "start run 2"
+start || fail "start run 2"
 $S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=1500; print(json.dumps(d))")" || fail "replies run 2"
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one run 2"
 $S wait-log "PROMPT-ONE" || fail "prompt one run 2 never reached the API"
@@ -43,6 +53,22 @@ sleep 4
 python3 "$HERE/check-draft.py" || fail "run 2 checks"
 echo "nowtest run 2: PASS"
 $S stop || fail "stop after run 2"
+
+# ---- run 3: the first map lacks next_step; the retry completes it ----
+start || fail "start run 3"
+$S set-replies "$(cat "$HERE/replies-run3.json")" || fail "replies run 3"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run 3"
+$S wait-log "PROMPT-ONE" || fail "prompt one run 3 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run 3"
+$S wait-log "PROMPT-TWO" || fail "prompt two run 3 never reached the API"
+$S say "/tidemark now" || fail "tidemark now run 3"
+$S wait-kind summarize || fail "no compaction after /tidemark now run 3"
+$S say "PROMPT-THREE audit turn" || fail "prompt three run 3"
+$S wait-log "PROMPT-THREE" || fail "prompt three run 3 never reached the API"
+python3 "$HERE/check-run3.py" || fail "run 3 checks"
+echo "nowtest run 3: PASS"
+$S stop || fail "stop after run 3"
 
 echo "nowtest: PASS"
 exit 0

@@ -24,7 +24,9 @@ so it never ships.
   measured cycle with one lost item (score below 100, one restore note holding
   only that item, a RESTORED receipt after the next turn, no question or answer
   text in the summary request); run 2 checks that a draft typed during
-  preparation stops the compaction. `replies-now.json` scripts the fake API's
+  preparation stops the compaction; run 3 checks that a first map without
+  next_step is retried and the cycle still ends measured. `replies-now.json`
+  and `replies-run3.json` script the fake API's
   map, quiz and grader replies; `check-now.py` and `check-draft.py` do the
   checking.
 
