@@ -67,5 +67,5 @@ model with normal summaries.
 
 ## First runs
 
-Before the suite there were ten runs of two conversations (six local, four on Sonnet). They pointed the same way: 94 to
+Before the suite there were nine runs of two conversations (six local, three on Sonnet). They pointed the same way: 94 to
 100 after normal summaries, 25 to 64 after poor ones.
