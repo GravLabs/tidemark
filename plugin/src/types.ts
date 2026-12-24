@@ -37,7 +37,9 @@ export type Event =
   | { type: 'compacted'; ok: boolean }
   /** ok: false means the quiz could not be graded. lost counts missed, wrong and partial. */
   | { type: 'quizGraded'; ok: boolean; lost: number }
-  | { type: 'restoreAdded' }
+  /** ok: false means the note could not be added. */
+  | { type: 'restoreAdded'; ok: boolean }
+  /** Always sent once the audit ends, even if it failed or timed out. */
   | { type: 'audited' }
   | { type: 'recorded'; trigger: number }
 
