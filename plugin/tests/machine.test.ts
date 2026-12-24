@@ -428,3 +428,18 @@ test('step never changes its input', () => {
   step(s, { type: 'manual' })
   expect(s).toEqual(before)
 })
+
+test('manual while already in DUE also survives a fill below the trigger', () => {
+  const m = step({ ...dueQuiet(), draftEmpty: false }, { type: 'manual' })
+  expect(m.state.phase).toBe('DUE')
+  expect(step(m.state, { type: 'turnEnded', reason: 'answer', fill: 10 }).state.phase).toBe('DUE')
+})
+
+test('leaving DUE ends the manual exemption', () => {
+  let s = step({ ...dueQuiet(), draftEmpty: false }, { type: 'manual' }).state
+  s = step(s, { type: 'foreignCompaction' }).state
+  s = step(s, { type: 'prepared', ok: true }).state
+  s = step(s, { type: 'compacted', ok: false }).state
+  expect(s.phase).toBe('DUE')
+  expect(step(s, { type: 'turnEnded', reason: 'answer', fill: 10 }).state.phase).toBe('WATCH')
+})
