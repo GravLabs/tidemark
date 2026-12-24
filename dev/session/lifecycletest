@@ -75,5 +75,46 @@ python3 "$HERE/check-life.py" 2 || fail "run B checks"
 echo "lifecycletest run B: PASS"
 $S stop || fail "stop after run B"
 
+# ---- run C: a failed audit gives PARTIAL ----
+start || fail "start run C"
+$S set-replies "$(cat "$HERE/replies-partial.json")" || fail "replies run C"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run C"
+$S wait-log "PROMPT-ONE" || fail "prompt one run C never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run C"
+$S wait-log "PROMPT-TWO" || fail "prompt two run C never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run C"
+$S wait-kind summarize || fail "no compaction after /tidemark now run C"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run C"
+$S wait-log "PROMPT-THREE" || fail "prompt three run C never reached the API"
+python3 "$HERE/check-partial.py" || fail "run C checks"
+echo "lifecycletest run C: PASS"
+$S stop || fail "stop after run C"
+
+# ---- run D: closed before the audit leaves an UNCHECKED receipt ----
+# A leftover run file whose folder is gone and whose api is dead must not
+# block the next start.
+printf '{"root": "/tmp/tidemark-session-gone", "state": "/tmp/tidemark-session-gone/state", "tmux": null, "api_pid": 999999}' > /tmp/tidemark-session-run.json
+start || fail "start run D"
+$S set-replies "$REPLIES" || fail "replies run D"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run D"
+$S wait-log "PROMPT-ONE" || fail "prompt one run D never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run D"
+$S wait-log "PROMPT-TWO" || fail "prompt two run D never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run D"
+$S wait-kind summarize || fail "no compaction after /tidemark now run D"
+R=$(dirname "$(python3 -c "import json;print(json.load(open('/tmp/tidemark-session-run.json'))['state'])")")
+for _ in $(seq 1 20); do
+  find "$R/cfg" "$R/home" -name receipt.json 2>/dev/null | grep -q . && break
+  sleep 0.5
+done
+python3 "$HERE/check-unchecked.py" || fail "run D checks"
+$S stop || fail "stop after run D"
+echo "lifecycletest run D: PASS"
+
 echo "lifecycletest: PASS"
 exit 0

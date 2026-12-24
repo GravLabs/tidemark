@@ -5,13 +5,18 @@ import json
 import os
 import sys
 
-with open('/tmp/tidemark-session-run.json') as f:
+path = sys.argv[1] if len(sys.argv) > 1 else '/tmp/tidemark-session-run.json'
+with open(path) as f:
     manifest = json.load(f)
 
 with open(os.path.join(manifest['state'], 'api.log')) as f:
     records = [json.loads(line) for line in f if line.strip()]
 
 problems = []
+if not os.path.isdir(manifest['root']):
+    problems.append('the manifest points at a folder that is gone')
+if not any('PROMPT-ONE' in t for r in records for t in r.get('user_texts', [])):
+    problems.append('the log does not hold the prompt this run was started for')
 forks = [r for r in records if r['kind'] == 'fork']
 summarizes = [r for r in records if r['kind'] == 'summarize']
 if not forks:

@@ -31,7 +31,7 @@ test('gapNote holds only the lost entries, with corrections for wrong ones', () 
   ]
   const note = gapNote(MAP, grades, '/data/proj/sess/1/map.json')
   expect(note).toContain('- use CSV for the export (corrected: e p2)')
-  expect(note).toContain('- SQLite, because no dependencies')
+  expect(note).toContain('- SQLite, because no dependencies (answer: e p3)')
   expect(note).toContain('Full map: /data/proj/sess/1/map.json')
   expect(note).not.toContain('ship the plugin')
 })
@@ -73,8 +73,8 @@ test('auditOutcome is RESTORED only when every lost probe is correct', () => {
 
 // ---- store ----
 
-test('recordDir nests project, session and cycle under the data folder', () => {
-  expect(recordDir('/data', 'proj', 'sess', 3)).toBe('/data/proj/sess/3')
+test('recordDir nests project, session and the start-time folder under the data folder', () => {
+  expect(recordDir('/data', 'proj', 'sess', '2026-12-24T21-00-00-000Z')).toBe('/data/proj/sess/2026-12-24T21-00-00-000Z')
 })
 
 test('scoreLine is one JSON line with the score and the versions', () => {
@@ -89,10 +89,11 @@ test('scoreLine is one JSON line with the score and the versions', () => {
     usage: { before: 1000, after: 400, quizInput: 410 },
     timings: { preparedMs: 10, compactedMs: 20, quizMs: 5 },
     dropped: [],
+    late: false,
   }
   const line = scoreLine(receipt)
   expect(line).not.toContain('\n')
-  expect(JSON.parse(line)).toMatchObject({ n: 2, score: 75, status: 'RESTORED', claudeCode: '2.1.357' })
+  expect(JSON.parse(line)).toMatchObject({ n: 2, score: 75, status: 'RESTORED', claudeCode: '2.1.357', late: false })
 })
 
 test('recordFiles writes the map, the kept probes and the receipt', () => {
@@ -107,6 +108,7 @@ test('recordFiles writes the map, the kept probes and the receipt', () => {
     usage: { before: null, after: null, quizInput: null },
     timings: { preparedMs: null, compactedMs: null, quizMs: null },
     dropped: [{ id: 'p9', reason: 'empty question' }],
+    late: false,
   }
   const files = recordFiles(MAP, [MAP.probes[0]], receipt)
   expect(JSON.parse(files.mapJson).entries).toHaveLength(3)

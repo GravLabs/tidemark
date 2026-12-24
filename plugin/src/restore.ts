@@ -18,6 +18,7 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string): stri
     if (!entry) continue
     let line = '- ' + entry.text
     if (grade.verdict === 'wrong') line += ' (corrected: ' + probe.expected + ')'
+    else if (!entry.text.includes(probe.expected)) line += ' (answer: ' + probe.expected + ')'
     if (entry.pointer) line += ' [' + entry.pointer + ']'
     lines.push(line)
   }

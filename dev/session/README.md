@@ -26,7 +26,10 @@ so it never ships.
   text in the summary request); run 2 checks that a draft typed during
   preparation stops the compaction; run 3 checks that a first map without
   next_step is retried and the cycle still ends measured. `replies-now.json`
-  and `replies-run3.json` script the fake API's
+  run C checks a failed audit gives PARTIAL and names what is missing, and
+  run D checks a session closed before the audit leaves an UNCHECKED receipt
+  with its score. `replies-now.json`, `replies-run3.json` and
+  `replies-partial.json` script the fake API's
   map, quiz and grader replies; `check-now.py` and `check-draft.py` do the
   checking.
 

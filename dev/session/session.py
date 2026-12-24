@@ -88,8 +88,24 @@ def wait_for(predicate, what, timeout=TIMEOUT):
 
 
 def cmd_start():
-    if manifest() is not None:
-        fail('a run is already recorded; stop it first')
+    leftover = manifest()
+    if leftover is not None:
+        # Recover from a leftover run file when its folder is gone or its
+        # processes are dead.
+        alive = os.path.isdir(leftover['root'])
+        if alive and leftover.get('api_pid') is not None:
+            try:
+                os.kill(leftover['api_pid'], 0)
+            except ProcessLookupError:
+                alive = False
+        if not alive:
+            shutil.rmtree(leftover['root'], ignore_errors=True)
+            try:
+                os.remove(MANIFEST)
+            except OSError:
+                pass
+        else:
+            fail('a run is already recorded; stop it first')
     if not os.path.exists(CLAUDE):
         fail('pinned Claude Code not found at ' + CLAUDE)
     root = tempfile.mkdtemp(prefix='tidemark-session-', dir='/tmp')
