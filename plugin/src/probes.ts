@@ -19,8 +19,14 @@ export function extractJson(text: string): string | null {
   if (tryParse(trimmed)) return trimmed
   const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
   if (fence && tryParse(fence[1])) return fence[1].trim()
-  const balanced = balancedObject(trimmed)
-  if (balanced !== null && tryParse(balanced)) return balanced
+  // Try each '{' in turn until one yields a parseable object, so prose such
+  // as "Using {x}: {...}" does not trap the scan on the first brace.
+  let idx = trimmed.indexOf('{')
+  while (idx >= 0) {
+    const balanced = balancedObject(trimmed.slice(idx))
+    if (balanced !== null && tryParse(balanced)) return balanced
+    idx = trimmed.indexOf('{', idx + 1)
+  }
   return null
 }
 
@@ -113,6 +119,7 @@ export function parseMap(text: string): Parsed<RestoreMap> {
 
   const probes: Probe[] = []
   const seenProbes = new Set<string>()
+  const entryKinds = new Map(entries.map((e) => [e.id, e.kind]))
   for (let i = 0; i < parsed.probes.length; i++) {
     const result = parseProbe(parsed.probes[i], i)
     if (!result.ok) return result
@@ -121,6 +128,12 @@ export function parseMap(text: string): Parsed<RestoreMap> {
     seenProbes.add(probe.id)
     if (!seenEntries.has(probe.entry)) {
       return { ok: false, error: `probe "${probe.id}" names missing entry "${probe.entry}"` }
+    }
+    if (probe.kind !== entryKinds.get(probe.entry)) {
+      return {
+        ok: false,
+        error: `probe "${probe.id}" has kind "${probe.kind}" but entry "${probe.entry}" has kind "${entryKinds.get(probe.entry)}"`,
+      }
     }
     probes.push(probe)
   }
@@ -205,7 +218,10 @@ export function parseAnswers(text: string, probes: Probe[]): Parsed<Record<strin
     if (typeof id !== 'string' || typeof answer !== 'string') {
       return { ok: false, error: `answer ${i} needs a string id and a string answer` }
     }
-    if (known.has(id)) answers[id] = answer
+    if (known.has(id)) {
+      if (Object.hasOwn(answers, id)) return { ok: false, error: `two answers for probe "${id}"` }
+      answers[id] = answer
+    }
   }
   for (const probe of probes) {
     if (!Object.hasOwn(answers, probe.id)) answers[probe.id] = 'not known'
