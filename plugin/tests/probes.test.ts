@@ -54,6 +54,13 @@ test('parseMap accepts JSON inside surrounding prose', () => {
   expect(r.ok).toBe(true)
 })
 
+test('parseMap accepts JSON followed by prose containing a brace (review F3)', () => {
+  const r = parseMap('{"entries": [], "probes": []} see {note}')
+  expect(r.ok).toBe(true)
+  const r2 = parseMap(GOOD_JSON + ' The pointer is docs/design.md:1-5 } and that is all.')
+  expect(r2.ok).toBe(true)
+})
+
 test('parseMap rejects when there is no JSON', () => {
   const r = parseMap('I could not write a map.')
   expect(r.ok).toBe(false)
@@ -127,7 +134,24 @@ test('drops a probe whose question contains an exact probe\'s expected text, its
   const r = validateProbes(map, 'docs/design.md holds the design; we ship the plugin')
   expect(r.kept.map((p) => p.id)).toEqual(['p1'])
   expect(r.dropped.map((d) => d.id).sort()).toEqual(['p2', 'p3'])
-  for (const d of r.dropped) expect(d.reason).toBe('question gives away an exact answer')
+  for (const d of r.dropped) expect(d.reason).toBe('question gives away an answer')
+})
+
+test('drops a model probe whose question contains another model probe\'s expected text', () => {
+  const map = mapWith([
+    probe('p1', 'goal', 'model', 'What are we building?', 'ship the plugin by Friday'),
+    probe('p2', 'next_step', 'model', 'Do we ship the plugin by Friday, and what is next?', 'write the tests'),
+  ])
+  const r = validateProbes(map, 'ship the plugin by Friday; next, write the tests')
+  expect(r.kept.map((p) => p.id)).toEqual(['p1'])
+  expect(r.dropped).toEqual([{ id: 'p2', reason: 'question gives away an answer' }])
+})
+
+test('drops a model probe whose question contains its own expected text', () => {
+  const map = mapWith([probe('p1', 'goal', 'model', 'Will we ship the plugin by Friday?', 'ship the plugin by Friday')])
+  const r = validateProbes(map, 'ship the plugin by Friday')
+  expect(r.kept).toEqual([])
+  expect(r.dropped).toEqual([{ id: 'p1', reason: 'question gives away an answer' }])
 })
 
 test('drops empty questions and empty expected answers', () => {
@@ -203,6 +227,21 @@ test('parseAnswers tolerates fences and prose, ignores unknown ids', () => {
   const r = parseAnswers('Sure:\n```json\n{"answers": [{"id": "p1", "answer": "a"}, {"id": "zz", "answer": "b"}]}\n```', probes)
   expect(r.ok).toBe(true)
   if (r.ok) expect(r.value).toEqual({ p1: 'a' })
+})
+
+test('parseAnswers handles prototype-colliding probe ids (review F1)', () => {
+  const probes = [probe('toString', 'e'), probe('__proto__', 'e')]
+  const r = parseAnswers('{"answers": []}', probes)
+  expect(r.ok).toBe(true)
+  if (r.ok) {
+    expect(Object.hasOwn(r.value, 'toString')).toBe(true)
+    expect(r.value.toString).toBe('not known')
+    expect(Object.hasOwn(r.value, '__proto__')).toBe(true)
+    expect(r.value.__proto__).toBe('not known')
+  }
+  const r2 = parseAnswers('{"answers": [{"id": "__proto__", "answer": "kept"}]}', probes)
+  expect(r2.ok).toBe(true)
+  if (r2.ok) expect(r2.value.__proto__).toBe('kept')
 })
 
 test('parseAnswers rejects wrong shapes', () => {
