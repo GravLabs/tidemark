@@ -1,14 +1,4 @@
 {
- "checks": {
-  "claude": [
-   "2.1.357",
-   "2.1.358"
-  ],
-  "findings": 0,
-  "session": 10,
-  "sessionFailed": 0,
-  "unit": 256
- },
  "engines": {
   "cloud": {
    "large": {
@@ -31,22 +21,7 @@
      "usd": 5.05
     }
    },
-   "long": {
-    "default": 98,
-    "ours+T": 100
-   },
-   "model": "Sonnet 5.6",
-   "repair": {
-    "compactions": 16,
-    "measured": 100.0,
-    "normal": 100,
-    "off": 2.8,
-    "output": 1794.4,
-    "poor": 23,
-    "repaired": 96.2,
-    "requests": 4,
-    "seconds": 11.4
-   }
+   "model": "Sonnet 5.6"
   },
   "local": {
    "large": {
