@@ -1,6 +1,8 @@
 # TIDEMARK design
 
 Status: accepted by the owner on 2026-12-24, including the three decisions below. Steps 1 and 2 are done; step 3, the automatic trigger, is done too.
+**Not built yet:** adapting the trigger from past scores (step 4), deleting old records, and the notices about another handoff
+plugin or an untested Claude Code version. The text below describes them as planned.
 Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
 
 ## What it does
@@ -72,7 +74,6 @@ src/probes.ts                prompts, parsing, validation
 src/grade.ts                 exact match, grader prompt, score
 src/restore.ts               gap note and receipt
 src/store.ts                 records and trend
-types/index.d.ts             contract for stored `$.state` values
 tests/                       unit tests, plus a fake API for real-session tests
 ```
 
@@ -85,7 +86,8 @@ On the user's machine, in the plugin's own data folder and never in the project:
 <project>/scores.jsonl                 one line per compaction
 ```
 
-Text goes through `$.session.redact` before it is written. The last 20 cycles per project are kept. Nothing is sent
+Text goes through `$.session.redact` before it is written. Records are kept until the person deletes
+them; keeping only the last 20 per project is planned. Nothing is sent
 anywhere except the session's own model provider.
 
 Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
