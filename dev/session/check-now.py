@@ -68,7 +68,7 @@ else:
 # The result line appears before the person's next prompt.
 with open(os.path.join(manifest['state'], 'debug.log')) as fh:
     debug = fh.read().splitlines()
-kept_idx = next((i for i, line in enumerate(debug) if '$.ui.log: tidemark: kept' in line), None)
+kept_idx = next((i for i, line in enumerate(debug) if '$.ui.log: kept' in line), None)
 next_prompt_idx = next((i for i, line in enumerate(debug) if 'PROMPT-THREE' in line and 'API REQUEST' in line), None)
 if kept_idx is None:
     problems.append('no result line was logged')
