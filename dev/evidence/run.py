@@ -39,10 +39,8 @@ class Session:
 
     def __init__(self, img, args, plugin=None):
         self.dir = tempfile.mkdtemp(prefix='tm-evidence-')
-        self.out = os.path.join(self.dir, 'out')
-        os.makedirs(self.out)
-        self.box = Box(img, '-v', f'{CLAUDE}:/opt/claude:ro', '-v', f'{self.out}:/out')
-        self.box.run('rm -rf /opt/helper /opt/tidemark')
+        self.box = Box(img, '-v', f'{CLAUDE}:/opt/claude:ro')
+        self.box.run('rm -rf /opt/helper /opt/tidemark /out; mkdir /out')
         self.box.put(os.path.join(HERE, 'helper'), '/opt/helper')
         dirs = ['--plugin-dir', '/opt/helper']
         if plugin:
@@ -54,7 +52,7 @@ class Session:
         self.name = os.path.basename(self.dir)
         self.tmux('new-session', '-d', '-s', 's', '-x', '200', '-y', '50', 'docker', 'exec', '-it', '-w', '/app', '--env-file', env, self.box.name, '/opt/claude', *args,
                   *dirs, '--setting-sources', 'project', '--strict-mcp-config', '--no-chrome', '--permission-mode', 'dontAsk', '--allowedTools', TOOLS, '--tools', TOOLS)
-        self.wait(lambda: os.path.exists(self.out + '/ready') and '❯' in self.screen(), 90, 'no prompt')
+        self.wait(lambda: self.read('ready') and '❯' in self.screen(), 90, 'no prompt')
         os.unlink(env)
         time.sleep(2)
 
@@ -80,11 +78,8 @@ class Session:
         self.tmux('send-keys', '-t', 's', 'Enter')
 
     def read(self, name):
-        try:
-            with open(f'{self.out}/{name}') as f:
-                return f.read()
-        except OSError:
-            return ''
+        # From inside: there the files belong to root.
+        return self.box.run(f'cat /out/{name} 2>/dev/null').stdout
 
     def turn(self, text):
         """One request. Returns how it ended and how long it took."""
@@ -107,7 +102,14 @@ class Session:
         else:
             self.send('/tidemark now')
             line = r'kept \d+ of 100|was not measured|not started|cancelled\.'
-            self.wait(lambda: re.search(line, self.screen(200)), COMPACT_LIMIT, 'TIDEMARK said nothing')
+            done = []
+
+            def over():
+                # TIDEMARK may put off its questions to the next reply. A person would go on working then, and so do we.
+                if self.read('compacted') and not done:
+                    done.append(time.time())
+                return re.search(line, self.screen(200)) or done and time.time() - done[0] > 180
+            self.wait(over, COMPACT_LIMIT, 'TIDEMARK said nothing')
         time.sleep(3)
         said = re.findall(r'tidemark: (.*)', self.screen(200))
         return dict(seconds=round(time.time() - began), said=[s.strip() for s in said], **json.loads(self.read('compacted') or '{}'))
@@ -193,7 +195,7 @@ def second_half(task, tag, sid, arm, half, plugin):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--engine', choices=['local'], required=True)
-    p.add_argument('--task', nargs='+', required=True, choices=tasks.names())
+    p.add_argument('--task', nargs='*', default=tasks.names(), choices=tasks.names())
     p.add_argument('--repeat', nargs='*', type=int, default=[0])
     p.add_argument('--arm', nargs='*', default=list(ARMS), choices=ARMS)
     p.add_argument('--release', default='v0.1.2')
@@ -213,6 +215,8 @@ def main():
         r, began = dict(task=task, repeat=repeat, arm=arm, engine=a.engine, release=a.release), time.time()
         try:
             r.update(work())
+        except tasks.NoRoom:
+            raise
         except Exception as e:
             r['error'] = str(e)[:800]
         r['seconds'] = round(time.time() - began)
@@ -224,13 +228,17 @@ def main():
     try:
         for repeat in a.repeat:
             for task in a.task:
+                if not tasks.trusted(task):
+                    print(task[6:40], 'left out: its reference solution does not pass here', flush=True)
+                    continue
                 half = tasks.rounds(task) // 2
-                tag = f"tm-evidence/{task.removeprefix('theme_').strip('_')}:half-{repeat}"
+                tag = f'{tasks.repository(task)}:half-{repeat}'
                 first = do(task, repeat, 'first', lambda: first_half(task, repeat, tag, half))
                 if first.get('error'):
                     continue
                 for arm in a.arm:
                     do(task, repeat, arm, lambda: second_half(task, tag, first['sid'], arm, half, plugin))
+                tasks.tidy(task)
     finally:
         shutil.rmtree(plugin)
 

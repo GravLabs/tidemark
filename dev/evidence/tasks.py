@@ -6,15 +6,20 @@ The tasks are not ours (https://huggingface.co/datasets/UnipatAI/EvoCodeBench, C
 import glob
 import json
 import os
+import hashlib
 import re
+import shutil
 import subprocess
 import sys
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 HOME = os.path.expanduser('~/.cache/tidemark-dev/evocode')
 TASKS = os.path.join(HOME, 'tasks')
 LIMIT = 1800
+# This machine is shared: stop before the disk gets tight, and keep only what one task needs.
+FREE_GB = 60
+MOST_IMAGES = 6
+BUILDER = 'tm-evidence'
 
 
 def docker(*a, check=True, timeout=None, **kw):
@@ -22,7 +27,27 @@ def docker(*a, check=True, timeout=None, **kw):
 
 
 def names():
-    return sorted(os.path.basename(p) for p in glob.glob(TASKS + '/theme_*'))
+    """All tasks, in an order that nobody picked."""
+    return sorted((os.path.basename(p) for p in glob.glob(TASKS + '/theme_*')), key=lambda n: hashlib.sha256(n.encode()).hexdigest())
+
+
+class NoRoom(Exception):
+    pass
+
+
+def room():
+    free = shutil.disk_usage('/').free / 2**30
+    ours = len([x for x in docker('images', '-q', '--filter', 'reference=tm-evidence/*').stdout.split()])
+    if free < FREE_GB or ours >= MOST_IMAGES:
+        raise NoRoom(f'{free:.0f} GB free on the disk and {ours} images of ours: nothing more is built')
+
+
+def tidy(task):
+    """Everything a finished task leaves: its images and its build cache, which is ours alone."""
+    ours = docker('images', '--format', '{{.Repository}}:{{.Tag}}', '--filter', f'reference={repository(task)}').stdout.split()
+    if ours:
+        docker('rmi', '-f', *ours, check=False)
+    docker('buildx', 'prune', '--builder', BUILDER, '-af', check=False)
 
 
 def rounds(task):
@@ -34,10 +59,17 @@ def request(task, n):
         return f.read().strip()
 
 
+def repository(task):
+    return 'tm-evidence/' + task.removeprefix('theme_').strip('_')
+
+
 def image(task):
-    tag = 'tm-evidence/' + task.removeprefix('theme_').strip('_') + ':base'
+    tag = repository(task) + ':base'
     if docker('image', 'inspect', tag, check=False).returncode:
-        r = docker('build', '-q', '-t', tag, f'{TASKS}/{task}/environment', check=False, timeout=1800)
+        room()
+        if docker('buildx', 'inspect', BUILDER, check=False).returncode:
+            docker('buildx', 'create', '--name', BUILDER, '--driver', 'docker-container')
+        r = docker('buildx', 'build', '--builder', BUILDER, '--load', '-q', '-t', tag, f'{TASKS}/{task}/environment', check=False, timeout=1800)
         if r.returncode:
             raise RuntimeError('build failed: ' + r.stderr[-300:])
     return tag
@@ -63,6 +95,9 @@ class Box:
         docker('cp', src, f'{self.name}:{dst}')
 
     def commit(self, tag):
+        # The old image goes first; else it stays behind without a name.
+        docker('rmi', '-f', tag, check=False)
+        room()
         docker('commit', self.name, tag)
         return tag
 
@@ -88,7 +123,7 @@ def score(img, task, n):
 
 
 def check(task):
-    last, tag = rounds(task), f'tm-evidence/check-{uuid.uuid4().hex[:8]}'
+    last, tag = rounds(task), repository(task) + ':check'
     try:
         base = image(task)
         out = dict(task=task, rounds=last, empty=score(base, task, last))
@@ -103,16 +138,34 @@ def check(task):
                     b.commit(tag)
                     out['half' if n < last else 'full'] = score(tag, task, n)
         return out
+    except NoRoom:
+        raise
     except Exception as e:
         return dict(task=task, error=str(e)[:400])
     finally:
         docker('rmi', '-f', tag, check=False)
 
 
+def trusted(task):
+    """Whether the reference solution passes at least 98% of the last tests on this machine. Checked once, before any session."""
+    path, known = os.path.join(HOME, 'check.jsonl'), {}
+    if os.path.exists(path):
+        with open(path) as f:
+            known = {r['task']: r for r in map(json.loads, f) if not r.get('error')}
+    if task not in known:
+        known[task] = check(task)
+        with open(path, 'a') as f:
+            f.write(json.dumps(known[task]) + '\n')
+    full = known[task].get('full') or {}
+    return bool(full.get('total')) and full['passed'] >= .98 * full['total']
+
+
 def main():
-    who = sys.argv[2:] or names()
-    with ThreadPoolExecutor(4) as pool, open(os.path.join(HOME, 'check.jsonl'), 'a') as f:
-        for r in pool.map(check, who):
+    # One at a time, and each is gone before the next begins.
+    with open(os.path.join(HOME, 'check.jsonl'), 'a') as f:
+        for task in sys.argv[2:] or names():
+            r = check(task)
+            tidy(task)
             f.write(json.dumps(r) + '\n')
             f.flush()
             s = lambda k: (lambda x: x.get('error', '')[:80] or f"{x['passed']}/{x['total']}")(r.get(k) or {'error': 'none'})
