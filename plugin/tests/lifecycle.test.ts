@@ -43,7 +43,7 @@ function engine(on: any) {
   on('ui.toast', (_: any, e: any) => { x.toasts.push(e.text); return val(undefined) })
   on('env.get', (_: any, e: any) => val(e.name === 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE' ? x.percent : undefined))
   on('store.get', async (_: any, e: any) => {
-    if (x.slowUsage && e.key === 'usage') await new Promise((r) => setTimeout(r, 300))
+    if (x.slowUsage && e.key === 'usage') await new Promise((r) => setTimeout(r, 1500))
     return val(x.saved.get(e.key))
   })
   on('store.set', (_: any, e: any) => { x.saved.set(e.key, e.value); return val(undefined) })
@@ -1024,13 +1024,28 @@ test('after two failed compactions nothing starts by itself, it says so once, an
   await until(() => x.forks.length > tried, 'a new try')
 })
 
-test('/tidemark now with a wish: this compaction keeps it as well, the next one does not', async ($: any, on: any) => {
+/** The next compaction starts by itself, up to its baseline quiz. */
+async function automatic($: any, x: ReturnType<typeof engine>): Promise<void> {
+  x.isSmall = false
+  x.tokens = 4250
+  const first = x.forks.length
+  await turn($)
+  await until(() => x.forks.length > first, 'the map request')
+  x.forks[first]!.answer(MAP)
+  await until(() => x.forks.length > first + 1, 'the baseline quiz')
+  const before = x.compactions
+  x.forks[first + 1]!.answer(answers())
+  await until(() => x.compactions > before, 'the compaction')
+}
+
+test('/tidemark now with a wish: this compaction keeps it as well, the next automatic one does not', async ($: any, on: any) => {
   const x = await start($, on)
+  x.tokens = 1000
   x.forks[await toQuiz($, x, 'the exact SQL')]!.answer(answers())
   await until(() => x.logs.length > 0, 'the result line')
   await tick(100)
-  x.isSmall = false
-  await toQuiz($, x)
+  await turn($)
+  await automatic($, x)
   expect(x.instructions.map((i) => i?.includes('Also keep: the exact SQL'))).toEqual([true, false])
   for (const i of x.instructions) expect(i).toContain('Keep goals, decisions with reasons')
 })
@@ -1042,8 +1057,19 @@ test('a wish is forgotten when its preparation is cancelled', async ($: any, on:
   await $.session.stop({ isTurnRunning: false })
   x.forks[0]!.none()
   await tick(100)
-  await toQuiz($, x)
+  await automatic($, x)
   expect(x.instructions.some((i) => i?.includes('SQL'))).toBe(false)
+})
+
+test('what happens while recording is still being set up is recorded too', async ($: any, on: any) => {
+  const x = engine(on)
+  x.slowUsage = true
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.stop({ isTurnRunning: false })
+  await tick(1700)
+  expect((await usageLines(x)).filter((l) => l.event === 'prepare_end').length).toBe(1)
 })
 
 test('an unknown word starts nothing and says what there is', async ($: any, on: any) => {

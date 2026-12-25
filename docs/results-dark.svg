@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 292" width="760" height="292" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-labelledby="t d">
 <title id="t">What the session still knew after a compaction, before and after TIDEMARK put lost items back</title>
-<desc id="d">Sonnet 5.6, brief summary: 92 before, 95 after. Sonnet 5.6, poor summary: 23 before, 97 after. Local model, brief summary: 84 before, 93 after. Local model, poor summary: 50 before, 95 after.</desc>
+<desc id="d">Sonnet 5.6, brief summary: 92 before, 95 after. Sonnet 5.6, poor summary: 23 before, 97 after. Qwen4 (local), brief summary: 84 before, 93 after. Qwen4 (local), poor summary: 50 before, 95 after.</desc>
 <rect width="760" height="292" rx="6" fill="#1a1a19"/>
 <text x="24" y="32" font-size="16" font-weight="600" fill="#ffffff">What the session still knew, out of 100</text>
 <circle cx="30" cy="56" r="5" fill="#898781"/><text x="42" y="60" font-size="13" fill="#c3c2b7">after the compaction</text>
@@ -19,7 +19,7 @@
 <circle cx="355.8" cy="144" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
 <circle cx="696.2" cy="144" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
 <text x="343.8" y="148" font-size="13" text-anchor="end" fill="#ffffff">23</text><text x="708.2" y="148" font-size="13" font-weight="600" fill="#ffffff">97</text>
-<text x="24" y="196" font-size="13" font-weight="600" fill="#ffffff">Local model</text>
+<text x="24" y="196" font-size="13" font-weight="600" fill="#ffffff">Qwen4 (local)</text>
 <text x="130" y="196" font-size="13" fill="#c3c2b7">Brief summary</text><line x1="636.4" x2="677.8" y1="192" y2="192" stroke="#3987e5" stroke-width="2" opacity=".55"/>
 <circle cx="636.4" cy="192" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
 <circle cx="677.8" cy="192" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>

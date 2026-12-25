@@ -51,11 +51,11 @@ blocks a compaction.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/results-dark.svg">
-  <img src="docs/results-light.svg" alt="What the session still knew, before and after putting lost items back. Sonnet 5.6: brief summary 92 to 95, poor summary 23 to 97. Local model: brief summary 84 to 93, poor summary 50 to 95.">
+  <img src="docs/results-light.svg" alt="What the session still knew, before and after putting lost items back. Sonnet 5.6: brief summary 92 to 95, poor summary 23 to 97. Qwen4, local: brief summary 84 to 93, poor summary 50 to 95.">
 </picture>
 
 In our trials, the score was typically within 3 to 5 points of what the session really still knew. After deliberately
-poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on a local model.
+poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 (8-bit, run locally).
 
 - Normal compactions lost almost nothing. The value is in noticing a bad one and repairing it.
 - What the list leaves out cannot be noticed or put back.
