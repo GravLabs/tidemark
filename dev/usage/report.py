@@ -13,7 +13,7 @@ import statistics
 import sys
 from collections import Counter, defaultdict
 
-KINDS = ["goal", "decision", "ruled_out", "next_step", "reference", "open_question"]
+KINDS = ["goal", "decision", "ruled_out", "next_step", "reference", "open_question", "finding"]
 
 
 def read_lines(paths):

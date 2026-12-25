@@ -415,3 +415,12 @@ test('an exact answer with a backslash or quotes is found in the conversation', 
   expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see ' + path }])).kept.length).toBe(1)
   expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see something else' }])).kept.length).toBe(0)
 })
+
+test('every kind can be parsed, and the prompt names it', () => {
+  for (const kind of Object.values(Kind)) {
+    const map = { entries: [{ id: 'e1', kind, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind, grade: GradeBy.Exact, question: 'q?', expected: 'x' }] }
+    expect(parseMap(JSON.stringify(map))).toEqual({ ok: true, value: map })
+    expect(mapPrompt()).toContain('"' + kind + '"')
+  }
+  expect(parseMap('{"entries": [{"id": "e1", "kind": "nonsense", "text": "x"}], "probes": []}').ok).toBe(false)
+})

@@ -1105,3 +1105,20 @@ test('a typed /compact before the first reply still runs', async ($: any, on: an
   await typed
   expect(x.compactions).toBe(1)
 })
+
+test('when a sampled finding is lost, every finding goes back, asked about or not', async ($: any, on: any) => {
+  const x = await start($, on)
+  const map = JSON.parse(MAP)
+  for (let i = 1; i <= 30; i++) map.entries.push({ id: 'f' + i, kind: Kind.Finding, text: 'finding number ' + i + ' in file.py' })
+  map.probes.push({ id: 'p5', entry: 'f7', kind: Kind.Finding, grade: GradeBy.Exact, question: 'Which finding?', expected: 'value-1' })
+  const all = [...PROBES.map((p) => ({ id: p.id, answer: p.expected })), { id: 'p5', answer: 'value-1' }]
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.answer(JSON.stringify(map))
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1]!.answer(JSON.stringify({ answers: all }))
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2]!.answer(JSON.stringify({ answers: all.map((a) => (a.id === 'p5' ? { ...a, answer: 'not known' } : a)) }))
+  await until(() => x.notes.length === 1, 'the note')
+  for (let i = 1; i <= 30; i++) expect(x.notes[0]).toContain('finding number ' + i + ' in')
+})

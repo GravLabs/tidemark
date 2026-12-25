@@ -6,7 +6,8 @@ import { DropReason, GradeBy, Kind, type Dropped, type Entry, type Parsed, type 
 /** One question per map entry, up to this many. */
 const CAP = 12
 
-const KINDS: readonly Kind[] = [Kind.Goal, Kind.Decision, Kind.RuledOut, Kind.NextStep, Kind.Reference, Kind.OpenQuestion]
+const KINDS: ReadonlySet<unknown> = new Set(Object.values(Kind))
+const GRADES: ReadonlySet<unknown> = new Set(Object.values(GradeBy))
 
 /** No honest reply is longer; reading a huge one would hold up the person's prompts. */
 export const REPLY_MAX = 100_000
@@ -85,7 +86,7 @@ function parseEntry(value: unknown, index: number): Parsed<Entry> {
   if (!isObject(value)) return { ok: false, error: `entry ${index} is not an object` }
   const { id, kind, text, pointer } = value
   if (typeof id !== 'string' || id === '') return { ok: false, error: `entry ${index} has no id` }
-  if (typeof kind !== 'string' || !KINDS.includes(kind as Kind)) {
+  if (!KINDS.has(kind)) {
     return { ok: false, error: `entry "${id}" has unknown kind ${JSON.stringify(kind)}` }
   }
   if (typeof text !== 'string' || text === '') return { ok: false, error: `entry "${id}" has no text` }
@@ -102,15 +103,15 @@ function parseProbe(value: unknown, index: number): Parsed<Probe> {
   const { id, entry, kind, grade, question, expected } = value
   if (typeof id !== 'string' || id === '') return { ok: false, error: `probe ${index} has no id` }
   if (typeof entry !== 'string' || entry === '') return { ok: false, error: `probe "${id}" has no entry` }
-  if (typeof kind !== 'string' || !KINDS.includes(kind as Kind)) {
+  if (!KINDS.has(kind)) {
     return { ok: false, error: `probe "${id}" has unknown kind ${JSON.stringify(kind)}` }
   }
-  if (grade !== GradeBy.Exact && grade !== GradeBy.Model) {
+  if (!GRADES.has(grade)) {
     return { ok: false, error: `probe "${id}" has grade ${JSON.stringify(grade)}; use "exact" or "model"` }
   }
   if (typeof question !== 'string') return { ok: false, error: `probe "${id}" has no question` }
   if (typeof expected !== 'string') return { ok: false, error: `probe "${id}" has no expected answer` }
-  return { ok: true, value: { id, entry, kind: kind as Kind, grade, question, expected } }
+  return { ok: true, value: { id, entry, kind: kind as Kind, grade: grade as GradeBy, question, expected } }
 }
 
 export function parseMap(text: string): Parsed<RestoreMap> {
@@ -244,8 +245,8 @@ export function mapPrompt(problem?: string): string {
     'Read this conversation and write a restore map as JSON only, no prose, no tools are available.',
     'The JSON must have exactly two keys:',
     '- "entries": a list of short entries that point to sources instead of copying them.',
-    '  Each entry: { "id": string, "kind": one of "goal", "decision", "ruled_out", "next_step",',
-    '  "reference", "open_question", "finding", "text": string, "pointer"?: string }.',
+    '  Each entry: { "id": string, "kind": one of ' + Object.values(Kind).map((k) => JSON.stringify(k)).join(', ') + ',',
+    '  "text": string, "pointer"?: string }.',
     '  The pointer is a file path with line range, or an id, where the entry came from.',
     '- "probes": at most 12 questions, each { "id": string, "entry": the entry id it tests,',
     '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
