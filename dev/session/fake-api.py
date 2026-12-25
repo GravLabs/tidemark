@@ -39,6 +39,7 @@ DEFAULT_REPLIES = {
 # Fork replies can be a plain string or an object keyed by the occurrence
 # count of that marker ("1", "2", ...), with "default" as the fallback.
 FORK_COUNTS = {}
+after_count = 0
 past_records = []
 
 
@@ -145,6 +146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f.write(json.dumps({'i': 0, 'kind': 'error', 'error': str(e)}) + '\n')
 
     def handle_post(self, data):
+        global after_count
         if 'count_tokens' in self.path:
             tokens = read_control('tokens')
             try:
@@ -161,10 +163,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # The prompt is not always the last user message: the engine appends
         # reminder rows after it. Classify on every user message.
         joined = ' '.join(texts)
-        if 'QUIZ-' in joined or 'restore map' in joined or 'not known' in joined:
-            kind = 'fork'
-        elif 'Grade each item' in joined:
+        if 'Grade each item' in joined:
             kind = 'grader'
+        elif 'QUIZ-' in joined or 'restore map' in joined or 'not known' in joined:
+            kind = 'fork'
         elif 'summary' in joined.lower() and 'detailed' in joined.lower():
             kind = 'summarize'
         else:
@@ -199,12 +201,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if delay:
                 time.sleep(float(delay) / 1000.0)
             if 'restore map' in joined:
+                after_count = 0
                 text = pick_fork(all_replies.get('map', all_replies['fork']), 'map')
             elif 'Audit the restore note' in joined:
+                text = pick_fork(all_replies.get('audit', all_replies['fork']), 'audit')
+            elif 'not known' in joined and after_count >= 1:
                 text = pick_fork(all_replies.get('audit', all_replies['fork']), 'audit')
             elif 'not known' in joined:
                 last_map = max((r['i'] for r in past_records if r.get('sub') == 'map'), default=0)
                 phase = 'After' if any(r['kind'] == 'summarize' and r['i'] > last_map for r in past_records) else 'Before'
+                if phase == 'After':
+                    after_count += 1
                 text = pick_fork(all_replies.get('quiz' + phase, all_replies['fork']), 'quiz-' + phase.lower())
             else:
                 text = all_replies['fork']
@@ -222,7 +229,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'stream': bool(data.get('stream')),
             'user_texts': texts,
             'summary_present': 'SUMMARYMARK' in all_text,
-            'sub': 'map' if kind == 'fork' and 'restore map' in joined else None,
+            'sub': 'map' if kind == 'fork' and 'restore map' in joined else ('audit' if kind == 'fork' and after_count >= 1 and 'not known' in joined else None),
             'reply': text[:400],
         }
         past_records.append(record)
