@@ -102,7 +102,9 @@ def repair(found):
     d['off'] = mean([abs(a - b) for a, b in own])
     d['measured'] = 100 * len(own) / len(ms)
     calls = [[c for c in m['calls'] if c['tag'] in OURS] for _, m in ms]
-    d['seconds'] = statistics.median(sum(c['ms'] for c in cs) / 1000 for cs in calls)
+    # The findings are asked for beside the map, so only what they take longer counts.
+    took = lambda cs, *tags: sum(c['ms'] for c in cs if c['tag'] in tags) / 1000
+    d['seconds'] = statistics.median(took(cs, 'before', 'after1') + max(took(cs, 'map'), took(cs, 'findings')) for cs in calls)
     d['requests'] = mean([len(cs) for cs in calls])
     d['output'] = mean([sum(c['output'] for c in cs) for cs in calls])
     d['compactions'] = len(ms)
@@ -114,7 +116,7 @@ def long(found):
 
 
 def big(found):
-    return {r['arm']: dict(tokens=r['compact']['before'], before=score(r['before']), after=score(r['after']), final=score(r.get('restored') or r['after']), own=r.get('own'), usd=r.get('usd')) for r in found}
+    return {r['arm']: dict(tokens=r['compact']['before'], before=score(r['before']), after=score(r['after']), final=score(r.get('restored') or r['after']), findings=large.kept(r, 'restored' if r.get('restored') else 'after', True), own=r.get('own'), usd=r.get('usd')) for r in found}
 
 
 PARTS = {'repair': repair, 'long': long, 'large': big}
@@ -197,7 +199,8 @@ def page():
         ('Compactions that got a score', lambda d, e: n(get(d, e, 'repair', 'measured'), '%')),
         ('Long session, 273 facts, three compactions: Claude Code alone, with TIDEMARK', lambda d, e: f"{n(get(d, e, 'long', 'default'))}, {n(get(d, e, 'long', 'ours+T'))}"),
         ('Largest session tested, in tokens', lambda d, e: n(get(d, e, 'large', 'tidemark', 'tokens'))),
-        ('Kept in it: Claude Code alone, with TIDEMARK', lambda d, e: f"{n(get(d, e, 'large', 'default', 'after'))}, {n(get(d, e, 'large', 'tidemark', 'final'))}"),
+        ('Kept in it, all 313 facts: Claude Code alone, with TIDEMARK', lambda d, e: f"{n(get(d, e, 'large', 'default', 'after'))}, {n(get(d, e, 'large', 'tidemark', 'final'))}"),
+        ('Of these, small findings along the way', lambda d, e: f"{n(get(d, e, 'large', 'default', 'findings'))}, {n(get(d, e, 'large', 'tidemark', 'findings'))}"),
         ('Time TIDEMARK adds to a compaction', lambda d, e: n(get(d, e, 'repair', 'seconds'), ' s')),
         ('Requests it adds, and tokens the model writes for them', lambda d, e: f"{n(get(d, e, 'repair', 'requests'))}, {n(get(d, e, 'repair', 'output'))}"),
     ]
@@ -212,8 +215,9 @@ def page():
     out += ['## What is measured', '',
             '- **Normal and poor compaction:** eight scripted conversations. "Poor" tells the summarizer to keep only the goal, to see what the repair can do.',
             '- **Long session:** 14 different pieces of work in one session, with logs read in between, compacted three times.',
-            '- **Largest session:** real source code and test runs from public projects, with the same 273 facts spread over the whole length. It is written to',
-            '  disk and resumed, so nobody\'s real session is used.', '- **Time, requests and tokens** are what TIDEMARK adds to the compaction itself.', '',
+            '- **Largest session:** real source code and test runs from public projects, with the same 273 facts spread over the whole length, and 40 small',
+            '  findings that the assistant mentions once. It is written to disk and resumed, so nobody\'s real session is used. 40 findings is also the most',
+            '  TIDEMARK keeps: in a session with more, the rest is lost.', '- **Time, requests and tokens** are what TIDEMARK adds to the compaction itself, without the 20-second countdown and one or two small grading requests.', '',
             'Runs on Claude Code ' + trials.CLAUDE.split('/')[-1] + ', at low effort. How to repeat them: `dev/trials/README.md`.', '']
     with open(os.path.join(ROOT, 'docs/metrics.md'), 'w') as f:
         f.write('\n'.join(out))

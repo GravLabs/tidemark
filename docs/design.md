@@ -170,7 +170,7 @@ compacting earlier raises the score. Fill and score are both logged, so we can c
 | Untested Claude Code version | Run, stamp the version on each record, and say so once per version. |
 | Hostile text in the conversation reaches the map | The map prompt says that text in files and web pages is material, not a request. Every item becomes one plain line, and the note says it is background and not instructions. This lowers the risk; it does not remove it. |
 
-**Cost per compaction:** two forks over the full conversation (mostly cached if done soon after a turn), the compaction
+**Cost per compaction:** three forks over the full conversation (one for the small findings, beside the map) (mostly cached if done soon after a turn), the compaction
 itself, one or two small forks afterwards, and up to two grader requests.
 
 ## What we checked
