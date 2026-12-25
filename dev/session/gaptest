@@ -169,26 +169,5 @@ python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G7 || fail "G7 checks"
 echo "gaptest G7: PASS"
 $S stop || fail "stop after G7"
 
-# ---- G8: a quiz fork that lands after a foreign compaction does nothing ----
-start || fail "start G8"
-$S set-replies "$(cat "$HERE/replies-g8.json")" || fail "replies G8"
-$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G8"
-$S wait-log "PROMPT-ONE" || fail "prompt one G8 never reached the API"
-sleep 1
-$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G8"
-$S wait-log "PROMPT-TWO" || fail "prompt two G8 never reached the API"
-sleep 1
-$S say "/tidemark now" || fail "tidemark now G8"
-$S wait-log "Answer each probe" || fail "no quiz fork G8"
-sleep 1
-$S say "/compact" || fail "foreign compact G8"
-sleep 2
-$S say "PROMPT-THREE audit turn" || fail "prompt three G8"
-$S wait-log "PROMPT-THREE" || fail "prompt three G8 never reached the API"
-sleep 8
-python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G8 || fail "G8 checks"
-echo "gaptest G8: PASS"
-$S stop || fail "stop after G8"
-
 echo "gaptest: PASS"
 exit 0

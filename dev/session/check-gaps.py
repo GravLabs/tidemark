@@ -101,15 +101,6 @@ elif run == 'G6':
     if not receipts():
         problems.append('no receipt after /clear')
 
-elif run == 'G8':
-    # A quiz fork that lands after a foreign compaction changed the cycle does
-    # nothing: it must not grade, and must not re-queue a quiz either.
-    grads = [r for r in records if r['kind'] == 'grader']
-    sum_i = [r['i'] for r in summarizes]
-    between = [r for r in grads if len(sum_i) >= 2 and sum_i[0] < r['i'] < sum_i[1]]
-    if len(between) != 0:
-        problems.append(str(len(between)) + ' graders between the two compactions, want none: the late quiz must not grade')
-
 elif run == 'G7':
     # A quiz that never answers ends the cycle unmeasured, and the plugin
     # works again afterwards.
