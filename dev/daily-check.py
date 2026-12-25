@@ -29,13 +29,18 @@ def run(*cmd, cwd=ROOT, timeout=600, env=None):
 def gh(path, *more):
     r = run('gh', 'api', *more, f'repos/{path}', timeout=60)
     if r.returncode:
-        raise RuntimeError(r.stderr.strip().split('\n')[-1][:150])
-    return json.loads(r.stdout)
+        raise RuntimeError(r.stderr.strip().split('\n')[0][:150])
+    return r.stdout
 
 
 def gh_all(path):
-    """Every page of a list."""
-    return [x for page in gh(path, '--paginate', '--slurp') for x in page]
+    """Every page of a list. gh prints the pages one behind the other."""
+    text, out = gh(path, '--paginate').strip(), []
+    while text:
+        page, end = json.JSONDecoder().raw_decode(text)
+        out += page
+        text = text[end:].strip()
+    return out
 
 
 def number(v):
@@ -100,13 +105,13 @@ def actions():
         with open(os.path.join(folder, n)) as f:
             used |= set(re.findall(r'uses: ([\w-]+/[\w-]+)@[0-9a-f]{40} # (v[\d.]+)', f.read()))
     for name, version in sorted(used):
-        newest = gh(f'{name}/releases/latest')['tag_name']
+        newest = json.loads(gh(f'{name}/releases/latest'))['tag_name']
         if newest != version:
             found[f'{name}-{newest}'] = f'{name} {newest} is out; our checks use {version} (no release needed)'
 
 
 def repository():
-    runs = gh(f'{REPO}/actions/workflows/checks.yml/runs?branch=main&status=completed&per_page=1')['workflow_runs']
+    runs = json.loads(gh(f'{REPO}/actions/workflows/checks.yml/runs?branch=main&status=completed&per_page=1'))['workflow_runs']
     if runs and runs[0]['conclusion'] not in ('success', 'cancelled'):
         found[f'run-{runs[0]["id"]}'] = f'the last checks on main ended with {runs[0]["conclusion"]}: {runs[0]["html_url"]}'
     for i in gh_all(f'{REPO}/issues?state=open'):
