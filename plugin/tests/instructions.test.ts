@@ -6,6 +6,7 @@ const OURS = compactInstructions()
 
 test('without additions it is our own text', () => {
   expect(OURS).toContain('Keep goals, decisions with reasons')
+  expect(OURS).toContain('Copy names, numbers, file paths, commands and table rows exactly.')
   expect(compactInstructions('', '  \n ')).toBe(OURS)
 })
 
