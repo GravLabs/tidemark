@@ -12,7 +12,7 @@ import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { recordDir, recordFiles, scoreLine } from '../src/store'
 import type { Receipt } from '../src/store'
-import { usageLine, hash12, kindCounts, staleFiles } from '../src/usage'
+import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION } from '../src/usage'
 
 const COMPACT_INSTRUCTIONS =
   'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
@@ -20,7 +20,6 @@ const PREPARE_BUDGET_MS = 90000
 const POLL_MS = 200
 const STALE_FRACTION = 0.95
 const STALE_LIMIT = 2
-const PLUGIN_VERSION = '0.0.1'
 let budgetMs = 90000
 let waitMs = 20000
 
@@ -50,8 +49,8 @@ type Cycle = {
   startedBy: 'auto' | 'asked' | 'other_compaction'
   /** Why preparation failed, when it did. */
   whyNot: string | null
-  /** Input, cached and output tokens of our own requests this cycle. */
-  tok: { input: number; cached: number; output: number }
+  /** Input, cached, cache-write and output tokens of our own requests this cycle. */
+  tok: { input: number; cached: number; cacheWrite: number; output: number }
 }
 
 let S: InternalState = initialState()
@@ -81,6 +80,10 @@ let usageRoot = ''
 // Why the quiet wait ended, set by whoever ends it; 'unknown' when nothing says.
 let waitEndReason = 'unknown'
 let waitStartedAt = 0
+// True while a wait_start has no wait_end yet; leaving the wait clears it.
+let waitOpen = false
+// Who cancels a preparation, set by whoever ends it.
+let prepareCancelBy = 'unknown'
 
 // Status lines: the engine puts our name in front and cuts them at the width
 // of the terminal, so the part that matters comes first and fits 80 columns.
@@ -148,10 +151,11 @@ function totalTokens(usage: any): number {
   return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
 }
 
-function usageOf(usage: any): { input: number; cached: number; output: number } {
+function usageOf(usage: any): { input: number; cached: number; cacheWrite: number; output: number } {
   return {
     input: usage?.input_tokens ?? 0,
-    cached: (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0),
+    cached: usage?.cache_read_input_tokens ?? 0,
+    cacheWrite: usage?.cache_creation_input_tokens ?? 0,
     output: usage?.output_tokens ?? 0,
   }
 }
@@ -162,6 +166,7 @@ function addTok(usage: any): void {
   const u = usageOf(usage)
   cycle.tok.input += u.input
   cycle.tok.cached += u.cached
+  cycle.tok.cacheWrite += u.cacheWrite
   cycle.tok.output += u.output
 }
 
@@ -177,7 +182,15 @@ let usageChain: Promise<void> = Promise.resolve()
 function emitUsage($: any, event: string, extra: Record<string, unknown>): void {
   if (!usageOn || dataDir === null || usageSid === '') return
   usageChain = usageChain.then(async () => {
-    const path = dataDir + '/usage/' + usageSid + '.jsonl'
+    // /clear starts a new session id, so every line carries the id of the
+    // session it belongs to, and the file is named by the hashed id.
+    let sid = usageSid
+    try {
+      sid = await $.session.id()
+    } catch {
+      /* keep the id from session start */
+    }
+    const path = dataDir + '/usage/' + hash12(sid) + '.jsonl'
     let prior = ''
     try {
       prior = await $.fs.read(path)
@@ -186,7 +199,7 @@ function emitUsage($: any, event: string, extra: Record<string, unknown>): void 
     }
     const base = {
       at: new Date().toISOString(),
-      session: hash12(usageSid),
+      session: hash12(sid),
       project: hash12(usageRoot),
       pluginVersion: PLUGIN_VERSION,
       claudeCodeVersion: (await $.session.version()).version,
@@ -211,10 +224,13 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
     } else if (action.type === 'cancelWait') {
       waitNo += 1
       $.ui.status(undefined)
-      emitUsage($, 'wait_end', {
-        seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
-        why: waitEndReason,
-      })
+      if (waitOpen) {
+        emitUsage($, 'wait_end', {
+          seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
+          why: waitEndReason,
+        })
+        waitOpen = false
+      }
       waitEndReason = 'unknown'
     } else if (action.type === 'prepare') {
       if (request === 'asked') request = 'running'
@@ -225,6 +241,18 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
       // The person who asked gets a lasting line; one who did not, a brief one.
       if (request === 'running') $.ui.log('TIDEMARK: cancelled.')
       else $.ui.toast('TIDEMARK: cancelled.')
+      // A stopped preparation is recorded too: how often, and how.
+      emitUsage($, 'prepare_end', {
+        startedBy: cycle?.startedBy ?? 'auto',
+        ok: false,
+        whyNot: 'cancelled',
+        cancelledBy: prepareCancelBy,
+        ms: cycle ? Math.max(0, (await $.clock.now()) - cycle.startedAt) : null,
+        entries: cycle?.map?.entries.length ?? 0,
+        questions: cycle?.kept.length ?? 0,
+        dropped: cycle?.dropped.length ?? 0,
+      })
+      prepareCancelBy = 'unknown'
       request = 'none'
       if (abort) abort.abort()
       abort = null
@@ -251,6 +279,17 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
   }
 }
 
+// A wait that dies with the session still owes its end line.
+function closeWait($: any, why: string): void {
+  if (!waitOpen) return
+  waitOpen = false
+  emitUsage($, 'wait_end', {
+    seconds: Math.max(0, Math.round(((Date.now() - waitStartedAt) / 1000))),
+    why,
+  })
+  waitEndReason = 'unknown'
+}
+
 // ---- the quiet wait before an automatic start ----
 
 async function quietWait($: any): Promise<void> {
@@ -258,6 +297,7 @@ async function quietWait($: any): Promise<void> {
   const my = waitNo
   waitStartedAt = await $.clock.now()
   waitEndReason = 'unknown'
+  waitOpen = true
   emitUsage($, 'wait_start', { fill: S.fill })
   const end = waitStartedAt + waitMs
   while (waitNo === my) {
@@ -270,10 +310,13 @@ async function quietWait($: any): Promise<void> {
     if (waitNo === my) await feedQuiet($)
   }
   if (waitNo === my) {
-    emitUsage($, 'wait_end', {
-      seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
-      why: 'ran',
-    })
+    if (waitOpen) {
+      emitUsage($, 'wait_end', {
+        seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
+        why: 'ran',
+      })
+      waitOpen = false
+    }
     waitEndReason = 'unknown'
     await run($, step(S, { type: 'waited' }))
   }
@@ -348,7 +391,7 @@ async function doPrepare($: any): Promise<void> {
     restoreFailed: false, late: false, folder: '', deadlineFired: false,
     startedBy: request === 'asked' || request === 'running' ? 'asked' : S.origin === 'foreign' ? 'other_compaction' : 'auto',
     whyNot: null,
-    tok: { input: 0, cached: 0, output: 0 },
+    tok: { input: 0, cached: 0, cacheWrite: 0, output: 0 },
   }
   cycle = mine
   mine.folder = new Date(mine.startedAt).toISOString().replace(/[:.]/g, '-')
@@ -446,7 +489,7 @@ async function finishPrepared($: any, my: number, ok: boolean): Promise<void> {
       startedBy: mine.startedBy,
       ok,
       whyNot: mine.whyNot,
-      ms: mine.preparedMs,
+      ms: mine.preparedMs ?? Math.max(0, (await $.clock.now()) - mine.startedAt),
       entries: mine.map?.entries.length ?? 0,
       questions: mine.kept.length,
       dropped: mine.dropped.length,
@@ -722,7 +765,7 @@ async function doRecord($: any): Promise<void> {
     const grades = mine.grades ?? []
     const sc = score(grades)
     const lost = grades.filter((g) => g.verdict !== 'correct').length
-    emitUsage($, 'tokens', { input: mine.tok.input, cached: mine.tok.cached, output: mine.tok.output })
+    emitUsage($, 'tokens', { input: mine.tok.input, cached: mine.tok.cached, cacheWrite: mine.tok.cacheWrite, output: mine.tok.output })
     // The status never claims more than we know: the score comes from the
     // record action's grades, not from the cycle's own opinion.
     let status: Receipt['status']
@@ -830,71 +873,84 @@ export const register: Register = (on, options: any) => {
     } catch {
       dataDir = null
     }
-    // Usage recording: kept across sessions like the on/off, one file per
-    // session; files older than 180 days go at start.
-    try {
-      usageOn = (await $.store.get('usage')) !== false
-    } catch {
-      usageOn = true
-    }
-    usageSid = ''
-    usageRoot = ''
-    try {
-      usageSid = await $.session.id()
-    } catch {
-      /* no id, no usage file */
-    }
-    try {
-      usageRoot = await $.session.root()
-    } catch {
-      /* unknown project */
-    }
-    if (dataDir !== null && usageSid !== '') {
-      try {
-        const dir = dataDir + '/usage'
-        const listed: any[] = await $.fs.list(dir)
-        const names = listed.map((e) => (typeof e === 'string' ? e : e?.name)).filter((n): n is string => typeof n === 'string')
-        const mtimes = new Map<string, number | null>()
-        for (const name of names) {
-          try {
-            const st: any = await $.fs.stat(dir + '/' + name)
-            mtimes.set(name, st?.mtimeMs ?? (st?.mtime ? new Date(st.mtime).getTime() : null))
-          } catch {
-            mtimes.set(name, null)
-          }
-        }
-        const old = staleFiles(names, (name) => mtimes.get(name) ?? null, Date.now())
-        for (const name of old) await $.fs.remove(dir + '/' + name)
-      } catch {
-        /* no folder yet */
-      }
-    }
-    // The compaction point in tokens, and whether a percentage is set.
-    let point: number | null = null
-    let percentSet = false
-    try {
-      const usage = await $.session.usage({ breakdown: 'summary' })
-      const threshold = usage.context?.breakdown?.autoCompactThreshold ?? null
-      if (threshold !== null && threshold > 0) {
-        let percent: string | undefined
-        try {
-          percent = await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE')
-          percentSet = percent !== undefined && percent !== null && percent !== ''
-        } catch {
-          /* without it, the reported point is the best we have */
-        }
-        point = compactionPoint(threshold, percent)
-      }
-    } catch {
-      /* unknown point */
-    }
-    emitUsage($, 'session_start', { auto: autoOn, compactionPoint: point, percentSet })
     await $.command.register({
       name: 'tidemark',
       description: 'Measure what the session still knows after compaction.',
       argumentHint: '[now | on | off | usage [on|off]]',
     })
-    return next(e)
+    const result = await next(e)
+    // Usage setup happens after the session is up and is not awaited: the
+    // session must not start later because of it.
+    void (async () => {
+      // The plugin setting decides when nothing is saved; a saved choice wins.
+      let setting = options?.usageLog !== false
+      try {
+        const listed: any = await $.config.list()
+        if (listed && typeof listed.usageLog === 'boolean') setting = listed.usageLog
+      } catch {
+        /* the plugin setting stands */
+      }
+      try {
+        usageOn = usageEnabled(setting, await $.store.get('usage'))
+      } catch {
+        usageOn = setting
+      }
+      usageSid = ''
+      usageRoot = ''
+      try {
+        usageSid = await $.session.id()
+      } catch {
+        /* no id, no usage file */
+      }
+      try {
+        usageRoot = await $.session.root()
+      } catch {
+        /* unknown project */
+      }
+      if (dataDir !== null && usageSid !== '') {
+        try {
+          const dir = dataDir + '/usage'
+          const listed: any[] = await $.fs.list(dir)
+          const names = listed.map((e) => (typeof e === 'string' ? e : e?.name)).filter((n): n is string => typeof n === 'string')
+          const mtimes = new Map<string, number | null>()
+          for (const name of names) {
+            try {
+              const st: any = await $.fs.stat(dir + '/' + name)
+              mtimes.set(name, st?.mtimeMs ?? (st?.mtime ? new Date(st.mtime).getTime() : null))
+            } catch {
+              mtimes.set(name, null)
+            }
+          }
+          const old = staleFiles(names, (name) => mtimes.get(name) ?? null, Date.now())
+          for (const name of old) await $.fs.remove(dir + '/' + name)
+        } catch {
+          /* no folder yet */
+        }
+      }
+      // The compaction point in tokens, and whether a percentage is set.
+      let point: number | null = null
+      let percentSet = false
+      try {
+        const usage = await $.session.usage({ breakdown: 'summary' })
+        const threshold = usage.context?.breakdown?.autoCompactThreshold ?? null
+        if (threshold !== null && threshold > 0) {
+          let percent: string | undefined
+          try {
+            percent = await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE')
+            percentSet = percent !== undefined && percent !== null && percent !== ''
+          } catch {
+            /* without it, the reported point is the best we have */
+          }
+          point = compactionPoint(threshold, percent)
+        }
+      } catch {
+        /* unknown point */
+      }
+      emitUsage($, 'session_start', { auto: autoOn, compactionPoint: point, percentSet })
+    })().catch(() => {
+      /* usage never breaks a session start */
+    })
+    return result
   })
 
   on('command.run', { command: 'tidemark' }, async ($: any, e: any) => {
@@ -940,7 +996,7 @@ export const register: Register = (on, options: any) => {
         }
       }
       // Status: on or off, where the files are, and a three-line summary.
-      const path = dataDir === null || usageSid === '' ? null : dataDir + '/usage/' + usageSid + '.jsonl'
+      const path = dataDir === null || usageSid === '' ? null : dataDir + '/usage/' + hash12(usageSid) + '.jsonl'
       let cycles = 0
       let scoreLineText = 'no measured compaction yet'
       let lastEvent = 'nothing recorded'
@@ -988,6 +1044,7 @@ export const register: Register = (on, options: any) => {
       // is news even if it looks like the last one.
       lastQuiet = ''
       if (S.waiting) waitEndReason = 'prompt'
+      if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'prompt'
       await run($, step(S, { type: 'promptSubmitted' }))
     }
     return next(e)
@@ -1056,15 +1113,18 @@ export const register: Register = (on, options: any) => {
   on('ui.key', { component: 'Prompt', key: 'escape' }, ($: any, e: any, next: any) => {
     if (!S.waiting && (S.phase !== 'PREPARE' || S.origin !== 'own')) return next(e)
     if (S.waiting) waitEndReason = 'esc'
+    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'esc'
     void run($, step(S, { type: 'stopped' }))
     return {}
   })
 
   on('session.stop', async ($: any, e: any, next: any) => {
     if (S.waiting) waitEndReason = 'session_end'
+    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'session_end'
     await run($, step(S, { type: 'stopped' }))
     return next(e)
   })
+
 
   on('session.load', async ($: any, e: any, next: any) => {
     if (abort) abort.abort()
@@ -1072,6 +1132,9 @@ export const register: Register = (on, options: any) => {
     cycleNo += 1
     waitNo += 1
     $.ui.status(undefined)
+    closeWait($, 'session_end')
+    // /clear ends a running preparation too; record it before the state resets.
+    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'session_end'
     S = fresh()
     cycle = null
     pendingQuiz = false
@@ -1093,6 +1156,7 @@ export const register: Register = (on, options: any) => {
     cycleNo += 1
     waitNo += 1
     $.ui.status(undefined)
+    closeWait($, 'session_end')
     S = fresh()
     cycle = null
     pendingQuiz = false
