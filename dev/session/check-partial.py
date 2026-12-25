@@ -6,9 +6,9 @@ import os
 import sys
 import time
 
-from session import MANIFEST as MANIFEST_FILE
+from where import from_args
 
-path = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
+path = from_args()
 with open(path) as f:
     manifest = json.load(f)
 

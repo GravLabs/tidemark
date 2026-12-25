@@ -30,13 +30,12 @@ import sys
 import tempfile
 import time
 
+from where import MANIFEST
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 # The pinned build, or another one to check (the same variable as check.sh).
 CLAUDE = os.environ.get('TIDEMARK_CLAUDE') or os.path.expanduser('~/.local/share/claude/versions/2.1.357')
-# In a folder of our own: anyone can plant a file at a fixed path in /tmp, and
-# stop deletes the folder the manifest names.
-MANIFEST = os.environ.get('TIDEMARK_MANIFEST') or os.path.join(os.path.expanduser('~/.cache/tidemark-dev'), 'session-run.json')
 TIMEOUT = 60
 
 
