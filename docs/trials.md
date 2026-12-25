@@ -4,7 +4,39 @@ Does the score mean anything? Each run plays a scripted conversation in a throwa
 compares the plugin's score with the truth: hidden questions about planted facts, graded by fixed rules, not by a model.
 The suite and how to run it are in `dev/trials/`. Everything here is Claude Code 2.1.357, 2026-12-24.
 
-## The conversation suite
+## The finished `/tidemark now`
+
+Commit 82c460c: one question per map entry, up to 12, and every fix so far. 35 sessions per model: the nine conversations
+with three levels of summary, and eight long ones with about 80,000 tokens of logs (brief and poor summaries). The table
+leaves out `little-to-lose` (3 sessions): it has one planted fact, so its truth is only ever 0 or 100.
+
+| | Sonnet 5.6 | Local (qwen3.8-flash-next) |
+| --- | --- | --- |
+| Measured | 35 of 35 | 35 of 35 |
+| Normal summary: plugin's score, truth | 100, 100 | 99, 100 |
+| Brief summary | 97, 95 | 86, 86 |
+| Poor summary | 27, 23 | 58, 58 |
+| Correlation of score and truth | 0.99 | 0.96 |
+| Typical distance | 3 points | 5 points |
+| Poor summary: truth before and after putting back | 23, 97 (n=12) | 50, 95 (n=10) |
+| Brief summary: the same | 92, 95 (n=6) | 84, 93 (n=9) |
+| Same quiz asked twice: largest difference | 12 | 25 |
+
+With `little-to-lose` included, the correlations are 0.89 and 0.83. In that conversation the map left out the one planted
+fact, so the plugin scored 94 and 50 where the truth was 0.
+
+- Compared with the first version (below), on the same Sonnet conversations: distance 3 points instead of 5, and 97
+  instead of 87 after a poor summary.
+- What is left is what the map does not mention. In one long conversation it left out the agreed next step, and nothing
+  could notice.
+- One local session got no reply to its first message. It passed when run again.
+
+**A real task.** The actual plugin, on Sonnet 5.6, in a small Python project: seven messages with about a dozen decisions,
+some only for later, then `/tidemark now`, then "do the next step we agreed on". The compaction took 36 seconds, asked 11
+questions and lost nothing. The code written afterwards met all 12 separate checks. This shows that the whole path works in
+real use. It does not test the repair, because nothing was lost.
+
+## The first version of the suite
 
 Nine conversations, three levels of summary, with and without about 80,000 to 110,000 tokens of logs read along the way.
 Up to 8 questions per compaction (commit 7a07998).
