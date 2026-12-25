@@ -27,8 +27,8 @@ COMMON = dict(PATH='/usr/bin:/bin', TERM='xterm-256color', LANG='C.UTF-8', DISAB
 
 
 def environment(engine, root):
-    """local: the rig's local model, in a config folder of its own. cloud: the owner's normal CLI login (cleared by
-    the owner on 2026-12-24) without their settings, hooks, plugins or MCP servers."""
+    """local: a local model, in a config folder of its own. cloud: your normal CLI login, without your
+    settings, hooks, plugins or MCP servers."""
     if engine == 'cloud':
         return dict(COMMON, HOME=os.path.expanduser('~')), ['--model', 'claude-sonnet-5-6', '--effort', 'low']
     with open(os.path.join(REPO, 'pods/.claude/settings.local.json')) as f:

@@ -7,7 +7,7 @@ import type { Grade, Kind, Probe } from './types'
 /** Format version of the usage lines. */
 export const USAGE_VERSION = 1
 /** The plugin version, kept beside the lines so a test can compare it. */
-export const PLUGIN_VERSION = '0.0.1'
+export const PLUGIN_VERSION = '0.1.0'
 /** Usage files older than this are dropped at session start. */
 export const USAGE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000
 

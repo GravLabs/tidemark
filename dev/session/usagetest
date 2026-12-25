@@ -16,7 +16,16 @@ trap cleanup EXIT
 fail() { echo "usagetest: FAIL: $*"; $S show 14; exit 1; }
 see() { for _ in $(seq 75); do $S show 40 | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
 
-PLUGIN="$(cd "$HERE/../.." && pwd)/plugin"
+SHIPPED="$(cd "$HERE/../.." && pwd)/plugin"
+# Recording is off as shipped. Run 0 proves that; the others switch it on.
+PLUGIN="$SEED/on"
+cp -r "$SHIPPED" "$PLUGIN"
+python3 - "$PLUGIN/.claude-plugin/plugin.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['userConfig']['usageLog']['default'] = True
+json.dump(d, open(sys.argv[1], 'w'), indent=2)
+PY
 start() {
   for _ in 1 2 3; do
     $S start "$PLUGIN" && return 0
@@ -26,6 +35,21 @@ start() {
 }
 
 REPLIES="$(cat "$HERE/replies-now.json")"
+
+# ---- run 0: as shipped, a measured cycle writes no usage file ----
+$S start "$SHIPPED" || fail "start run 0"
+$S set-replies "$REPLIES" || fail "replies run 0"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT and the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt one run 0"
+$S wait-log "PROMPT-ONE" || fail "prompt one run 0 never reached the API"
+sleep 2
+$S say "/tidemark now" || fail "tidemark now run 0"
+see "TIDEMARK: kept" || fail "no result line in run 0"
+sleep 1
+DATA="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['cfg'])")/plugins/data/tidemark-inline"
+[ -n "$(find "$DATA" -name map.json)" ] || fail "run 0 saved no map, so it proves nothing"
+[ -z "$(find "$DATA" -path '*usage*' -type f)" ] || fail "it recorded usage although that is off by default"
+echo "usagetest run 0: PASS"
+$S stop || fail "stop after run 0"
 
 # ---- run 1: one full automatic cycle ----
 # The first turn's fill undercounts (the engine has not seen the turn's
@@ -63,11 +87,11 @@ $S stop || fail "stop after run 2"
 
 # ---- run 3: Esc ends a wait and then a preparation; /clear starts a new file;
 # ---- an old usage file is deleted at the start and a recent one is kept.
-mkdir -p "$SEED/usage"
-echo '{}' > "$SEED/usage/recent.jsonl"
-echo '{}' > "$SEED/usage/old.jsonl"
-touch -d "200 days ago" "$SEED/usage/old.jsonl"
-export TIDEMARK_SEED_DATA="$SEED"
+mkdir -p "$SEED/data/usage"
+echo '{}' > "$SEED/data/usage/recent.jsonl"
+echo '{}' > "$SEED/data/usage/old.jsonl"
+touch -d "200 days ago" "$SEED/data/usage/old.jsonl"
+export TIDEMARK_SEED_DATA="$SEED/data"
 start || fail "start run 3"
 # Slow answers, or the preparation is over before Esc arrives.
 $S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=4000; print(json.dumps(d))")" || fail "replies run 3"
