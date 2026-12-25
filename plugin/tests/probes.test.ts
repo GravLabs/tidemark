@@ -299,7 +299,9 @@ test('mapPrompt says what it must say', () => {
   expect(p).toContain('word for word')
   expect(p).toContain('CLAUDE.md')
   expect(p).toContain('no tools are available')
-  expect(p).toContain('exactly one question for every entry, and at most 12 entries in all')
+  expect(p).toContain('at most 12 questions')
+  expect(p).toContain('at most 12 entries of the other kinds, each with exactly one question')
+  expect(p).toContain('Ask about 3 of the findings')
 })
 
 test('quizPrompt asks exact probes for the bare value only (point 1)', () => {

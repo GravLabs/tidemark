@@ -147,6 +147,8 @@ export enum Kind {
   NextStep = 'next_step',
   Reference = 'reference',
   OpenQuestion = 'open_question',
+  /** Something small that came up along the way and nobody acted on. A summary drops these first. */
+  Finding = 'finding',
 }
 
 /** Exact: the bare value has to match. Model: a separate request judges the meaning. */
