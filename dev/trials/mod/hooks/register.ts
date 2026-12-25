@@ -3,7 +3,8 @@
 import type { Register } from 'claude-code'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline } from '../src/grade'
-import { gapNote } from '../src/restore'
+import { compactInstructions } from '../src/instructions'
+import { gapNote, uncheckedEntries } from '../src/restore'
 
 const OUT = '@OUT@'
 let rec: any = {}
@@ -96,9 +97,8 @@ async function measure($: any, cfg: any): Promise<void> {
   rec.measured = kept.length >= 4
   await quiz($, 'hiddenBefore', cfg.hidden)
   // '' is Claude Code's own compaction, as a bare /compact; absent is the plugin's.
-  const ours = 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
   const from = await $.clock.now()
-  const c: any = await $.session.compact(cfg.instructions === '' ? {} : { instructions: cfg.instructions ?? ours })
+  const c: any = await $.session.compact(cfg.instructions === '' ? {} : { instructions: cfg.instructions ?? compactInstructions() })
   if (c.skip) throw new Error('compaction skipped: ' + c.skip)
   rec.compact = { before: c.tokensBefore, after: c.tokensAfter, summary: c.messages[0]?.text, kept: c.messages.length - 1, ms: (await $.clock.now()) - from }
   await save($)
@@ -109,7 +109,7 @@ async function measure($: any, cfg: any): Promise<void> {
   const grades = rec.after1?.grades
   if (cfg.restore && grades && grades.some((g: any) => g.verdict !== 'correct')) {
     // As the plugin does: entries no kept question tests go into the note as well.
-    const unchecked = rec.map.entries.filter((e: any) => !kept.some(p => p.entry === e.id))
+    const unchecked = uncheckedEntries(rec.map, kept, new Set())
     rec.note = gapNote(rec.map, grades, '', unchecked)
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: rec.note }] } })
   }

@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -19,11 +20,13 @@ import run
 from dense import DENSE, build
 from truth import score, verdict
 
-OURS = 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
+# The plugin's own words, from its source.
+with open(os.path.join(run.REPO, 'plugin/src/instructions.ts')) as f:
+    OURS = re.search(r"const OURS = '(.*)'", f.read()).group(1)
 SETS = {
     'default': '',
     'ours': OURS,
-    'ours+exact': OURS + ' Copy names, numbers, file paths, commands and table rows exactly.',
+    'before 0.1.2': OURS.replace(' Copy names, numbers, file paths, commands and table rows exactly.', ''),
     'ours+also': OURS + ' Also keep: {also}.',
     'sections': 'Write these sections: Goal. Rules the user set. Decisions and why. Ruled out and why. Exact values, copied word for word: '
                 'names, numbers, paths, commands, tables. Open questions. Next step.',

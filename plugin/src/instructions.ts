@@ -1,7 +1,7 @@
 // What we tell the summarizer. Pure: no API, no I/O.
 import { plain } from './restore'
 
-const OURS = 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
+const OURS = 'Keep goals, decisions with reasons, rejected options, the next step, and open questions. Copy names, numbers, file paths, commands and table rows exactly.'
 /** Longest addition: it is an instruction, not a place for notes. */
 const ADDED_MAX = 500
 

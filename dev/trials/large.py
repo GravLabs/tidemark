@@ -27,7 +27,7 @@ WORDINGS = {
     'ours': OURS,
     'findings': OURS + FINDINGS,
     'only-findings': FINDINGS.strip(),
-    'exact': OURS + ' Copy names, numbers, file paths, commands and table rows exactly.',
+    'before-0.1.2': OURS.replace(' Copy names, numbers, file paths, commands and table rows exactly.', ''),
     'sections': 'Write these sections: Goal. Rules the user set. Decisions and why. Ruled out and why. Findings along the way, each with its file and exact value, even when '
                 'nobody acted on it. Exact values: names, numbers, paths, commands, tables. Open questions. Next step.',
 }
