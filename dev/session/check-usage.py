@@ -88,6 +88,12 @@ else:
         whys = [o.get('why') for o in lines if o.get('event') == 'wait_end']
         if 'esc' not in whys:
             problems.append('no wait_end with why esc')
+        # Every session here was watched to its end, or cleared.
+        starts = sum(o.get('event') == 'wait_start' for o in lines)
+        if starts != len(whys):
+            problems.append('%d wait_start, %d wait_end %s' % (starts, len(whys), whys))
+        if not any(o.get('event') == 'prepare_end' and o.get('cancelledBy') == 'esc' for o in lines):
+            problems.append('no prepare_end cancelled by esc')
         if os.path.exists(os.path.join(os.path.dirname(usage), 'old.jsonl')):
             problems.append('the old usage file was not dropped')
 

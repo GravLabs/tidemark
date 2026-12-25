@@ -1,6 +1,6 @@
 # TIDEMARK design
 
-Status: accepted by the owner on 2026-12-24, including the three decisions below. Steps 1 and 2 are done; step 3, the automatic trigger, is in review.
+Status: accepted by the owner on 2026-12-24, including the three decisions below. Steps 1 and 2 are done; step 3, the automatic trigger, is done too.
 Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
 
 ## What it does
@@ -88,7 +88,14 @@ On the user's machine, in the plugin's own data folder and never in the project:
 Text goes through `$.session.redact` before it is written. The last 20 cycles per project are kept. Nothing is sent
 anywhere except the session's own model provider.
 
-Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`.
+Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
+
+**Usage recording** (owner decision, 2026-12-25: on for now, off by default in the public release). One line per event in
+`usage/<hashed session id>.jsonl` in the same data folder: start, wait, preparation, compaction, quiz, restore, audit and
+tokens. A line holds numbers, fixed words, version and model names, and hashed session and project names, never text from the
+conversation. Each wait and each preparation gets exactly one end line, which says how it ended. Files older than 180 days are
+deleted. Writing never delays a cycle, and nothing leaves the machine. `/tidemark usage off` stops it for good, and a saved choice
+beats the plugin's setting. `dev/usage/report.py` reads the files; `dev/release-check.sh` fails until the default is off.
 
 ## Map and probe format
 
@@ -184,7 +191,8 @@ percentage of the usable window, which is the reported point plus 13,000 tokens.
 reports 967,000 and compacts at about 882,000. `src/point.ts` does this sum. The 13,000 is Claude Code's own margin on
 this version, so measure again on a new one.
 
-**Esc** reaches a plugin as `session.stop` only while a reply is running. Between replies, only `ui.key` hears it. The
+**Esc** reaches a plugin as `session.stop` only while a reply is running. Between replies, only `ui.key` hears it, and the
+engine gives that hook 50 ms. So a request that comes back interrupted, though we did not stop it, also counts as Esc. The
 test kit cannot press keys, so `dev/session/esctest` does it in a real session.
 
 Still open: precomputed compactions, and a prompt sent while compaction is running.
