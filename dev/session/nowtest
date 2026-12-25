@@ -72,5 +72,37 @@ python3 "$HERE/check-run3.py" "$TIDEMARK_MANIFEST" || fail "run 3 checks"
 echo "nowtest run 3: PASS"
 $S stop || fail "stop after run 3"
 
+# ---- run 4: a partly right goal answer still leaves a measured cycle ----
+start || fail "start run 4"
+$S set-replies "$(cat "$HERE/replies-base4.json")" || fail "replies run 4"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run 4"
+$S wait-log "PROMPT-ONE" || fail "prompt one run 4 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run 4"
+$S wait-log "PROMPT-TWO" || fail "prompt two run 4 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run 4"
+$S wait-kind summarize || fail "no compaction after /tidemark now run 4"
+sleep 1
+python3 "$HERE/check-base.py" "$TIDEMARK_MANIFEST" measured || fail "run 4 checks"
+echo "nowtest run 4: PASS"
+$S stop || fail "stop after run 4"
+
+# ---- run 5: three probes left gives an unmeasured cycle ----
+start || fail "start run 5"
+$S set-replies "$(cat "$HERE/replies-base3.json")" || fail "replies run 5"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run 5"
+$S wait-log "PROMPT-ONE" || fail "prompt one run 5 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run 5"
+$S wait-log "PROMPT-TWO" || fail "prompt two run 5 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run 5"
+$S wait-kind summarize || fail "no compaction after /tidemark now run 5"
+sleep 1
+python3 "$HERE/check-base.py" "$TIDEMARK_MANIFEST" unmeasured || fail "run 5 checks"
+echo "nowtest run 5: PASS"
+$S stop || fail "stop after run 5"
+
 echo "nowtest: PASS"
 exit 0

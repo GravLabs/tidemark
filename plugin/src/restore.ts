@@ -1,13 +1,13 @@
 // The gap note and the receipt text. Pure: no API, no I/O. See docs/design.md,
 // "Restore" and "Receipt".
 
-import type { Grade, Probe, RestoreMap, Score } from './types'
+import type { Entry, Grade, Probe, RestoreMap, Score } from './types'
 
 /**
  * One note holding only the entries behind probes that were missed, wrong or
  * partial, with corrections for wrong ones, plus the path of the full map.
  */
-export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string): string {
+export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unchecked: Entry[] = []): string {
   const lost = grades.filter((g) => g.verdict !== 'correct')
   const byEntry = new Map(map.entries.map((e) => [e.id, e]))
   const lines = ['TIDEMARK restore — items the compaction lost:']
@@ -21,6 +21,14 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string): stri
     else if (!entry.text.includes(probe.expected)) line += ' (answer: ' + probe.expected + ')'
     if (entry.pointer) line += ' [' + entry.pointer + ']'
     lines.push(line)
+  }
+  if (unchecked.length > 0) {
+    lines.push('Not checked, included to be safe:')
+    for (const e of unchecked) {
+      let line = '- ' + e.text
+      if (e.pointer) line += ' [' + e.pointer + ']'
+      lines.push(line)
+    }
   }
   if (mapPath) lines.push('Full map: ' + mapPath)
   return lines.join('\n')

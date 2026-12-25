@@ -1,0 +1,18 @@
+{
+ "delayMs": 0,
+ "map": "{\"entries\": [{\"id\": \"e1\", \"kind\": \"goal\", \"text\": \"goal SHIP-THE-PLUGIN\"}, {\"id\": \"e2\", \"kind\": \"next_step\", \"text\": \"next WRITE-NOWTEST\"}, {\"id\": \"e3\", \"kind\": \"decision\", \"text\": \"format CSV-FORMAT\"}, {\"id\": \"e4\", \"kind\": \"reference\", \"text\": \"ticket TM-417\"}, {\"id\": \"e5\", \"kind\": \"open_question\", \"text\": \"open item OPEN-ITEM\"}], \"probes\": [{\"id\": \"p1\", \"entry\": \"e1\", \"kind\": \"goal\", \"grade\": \"model\", \"question\": \"What is the goal?\", \"expected\": \"goal SHIP-THE-PLUGIN\"}, {\"id\": \"p2\", \"entry\": \"e2\", \"kind\": \"next_step\", \"grade\": \"model\", \"question\": \"What is next?\", \"expected\": \"next WRITE-NOWTEST\"}, {\"id\": \"p3\", \"entry\": \"e3\", \"kind\": \"decision\", \"grade\": \"model\", \"question\": \"Which format?\", \"expected\": \"format CSV-FORMAT\"}, {\"id\": \"p4\", \"entry\": \"e4\", \"kind\": \"reference\", \"grade\": \"exact\", \"question\": \"What is the ticket id?\", \"expected\": \"TM-417\"}, {\"id\": \"p5\", \"entry\": \"e5\", \"kind\": \"open_question\", \"grade\": \"model\", \"question\": \"What is open?\", \"expected\": \"open item OPEN-ITEM\"}]}",
+ "quizBefore": "{\"answers\": [{\"id\": \"p1\", \"answer\": \"goal SHIP-THE-PLUGIN\"}, {\"id\": \"p2\", \"answer\": \"next WRITE-NOWTEST\"}, {\"id\": \"p3\", \"answer\": \"format CSV-FORMAT\"}, {\"id\": \"p4\", \"answer\": \"TM-417\"}, {\"id\": \"p5\", \"answer\": \"open item OPEN-ITEM\"}]}",
+ "quizAfter": {
+  "1": "{\"answers\": [{\"id\": \"p2\", \"answer\": \"next WRITE-NOWTEST\"}, {\"id\": \"p3\", \"answer\": \"format CSV-FORMAT\"}, {\"id\": \"p4\", \"answer\": \"TM-417\"}, {\"id\": \"p5\", \"answer\": \"open item OPEN-ITEM\"}]}"
+ },
+ "grader": {
+  "1": "{\"grades\": [{\"id\": \"p1\", \"verdict\": \"partial\"}, {\"id\": \"p2\", \"verdict\": \"correct\"}, {\"id\": \"p3\", \"verdict\": \"correct\"}, {\"id\": \"p4\", \"verdict\": \"correct\"}, {\"id\": \"p5\", \"verdict\": \"correct\"}]}",
+  "2": "{\"grades\": [{\"id\": \"p2\", \"verdict\": \"correct\"}, {\"id\": \"p3\", \"verdict\": \"correct\"}, {\"id\": \"p5\", \"verdict\": \"correct\"}]}"
+ },
+ "tokensBefore": "20000",
+ "tokensAfter": "5000",
+ "tokensAfter2": "4000",
+ "audit": {
+  "default": "{\"answers\": []}"
+ }
+}

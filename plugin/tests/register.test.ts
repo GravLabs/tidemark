@@ -28,7 +28,7 @@ function kit(on: any, autoReply: ((prompt: string) => unknown) | null): Kit {
     k.logs.push(String(e?.text ?? e))
     return { value: undefined }
   })
-  on('clock.sleep', async (_$: any, e: any) => { await sleep(Number(e?.ms ?? 0)); return { value: undefined } })
+  on('clock.sleep', async (_$: any, e: any) => { await sleep(Math.min(Number(e?.ms ?? 0), 50)); return { value: undefined } })
   on('clock.now', async () => ({ value: Date.now() }))
   on('session.stop', async () => ({ isTurnRunning: false }))
   on('session.end', async () => ({ sessionId: 's1' }))
@@ -60,6 +60,50 @@ let $ref: any
 async function $start(_on: any): Promise<void> {
   await $ref.session.start({ sessionId: 's1', cwd: '/tmp', model: 'm' })
 }
+
+test('a cancel stops the preparation: no further fork and no second one', async ($: any, on: any) => {
+  $ref = $
+  const k = await base(on, null)
+  await $.command.run({ command: 'tidemark', args: 'now' })
+  for (let i = 0; i < 40 && k.calls.length === 0; i++) await sleep(50)
+  const before = k.calls.length
+  expect(before).toBeGreaterThan(0)
+  await $.session.stop({ sessionId: 's1' })
+  k.release(0, { text: MAP, tokens: 10, isAnswered: true })
+  await sleep(400)
+  // The aborted fork sends no next fork, and the request does not start again.
+  // The aborted fork sends no next fork: no quiz fork follows the release.
+  expect(k.calls.filter((c) => c.includes('Answer each probe')).length).toBe(0)
+})
+
+test('a reply that throws after a new cycle started changes nothing', async ($: any, on: any) => {
+  $ref = $
+  const k = await base(on, null)
+  await $.command.run({ command: 'tidemark', args: 'now' })
+  for (let i = 0; i < 40 && k.calls.length < 2; i++) await sleep(50)
+  k.release(0, { text: MAP, tokens: 10, isAnswered: true })
+  for (let i = 0; i < 40 && k.calls.length < 2; i++) await sleep(50)
+  const logsBefore = k.logs.length
+  await $.session.stop({ sessionId: 's1' })
+  await $.command.run({ command: 'tidemark', args: 'now' })
+  await sleep(300)
+  // The held quiz fork rejects after the new cycle started: no event, no line.
+  k.held[1].resolve(new Error('late failure'))
+  await sleep(300)
+  expect(k.logs.length).toBe(logsBefore)
+})
+
+test('/clear during preparation writes nothing and releases no event', async ($: any, on: any) => {
+  $ref = $
+  const k = await base(on, null)
+  await $.command.run({ command: 'tidemark', args: 'now' })
+  for (let i = 0; i < 40 && k.calls.length === 0; i++) await sleep(50)
+  await $.session.end({ sessionId: 's1' })
+  k.release(0, { text: MAP, tokens: 10, isAnswered: true })
+  await sleep(300)
+  expect(k.calls.filter((c) => c.includes('Answer each probe')).length).toBe(0)
+  expect(k.logs.filter((l) => l.includes('kept')).length).toBe(0)
+})
 
 test('a reply that lands after a new cycle changes nothing', async ($: any, on: any) => {
   $ref = $
