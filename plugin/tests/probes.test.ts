@@ -377,3 +377,17 @@ test('a brace inside a JSON string does not end the object early', () => {
   const r = parseMap('Sure: {"entries": [{"id": "e1", "kind": "goal", "text": "a } b"}], "probes": []} done')
   expect(r.ok).toBe(true)
 })
+
+for (const total of [8, 9, 10, 12, 13, 15]) {
+  test('the cap keeps every question once, with goal and next_step last of ' + total, () => {
+    const probes = Array.from({ length: total }, (_, i) =>
+      probe('p' + (i + 1), i === total - 2 ? 'goal' : i === total - 1 ? 'next_step' : 'decision', 'model', 'Question ' + i + '?', 'answer <' + i + '>'),
+    )
+    const r = validateProbes(mapWith(probes), '')
+    const ids = r.kept.map((p) => p.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.length).toBe(Math.min(total, 12))
+    expect(ids.slice(-2)).toEqual(['p' + (total - 1), 'p' + total])
+    expect(r.dropped.length).toBe(total - ids.length)
+  })
+}
