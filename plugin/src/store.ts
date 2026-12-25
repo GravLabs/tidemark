@@ -2,6 +2,12 @@
 // writes through $.fs. See docs/design.md, "Files".
 
 import type { Grade, Probe, RestoreMap, Score } from './types'
+import { hash12 } from './usage'
+
+/** How many cycles a project keeps; older ones are deleted. */
+export const KEEP = 20
+/** The files of one cycle, the only ones ever deleted. */
+export const CYCLE_FILES = ['map.json', 'probes.json', 'receipt.json']
 
 export type Receipt = {
   n: number
@@ -25,6 +31,23 @@ export type Receipt = {
  */
 export function recordDir(dataDir: string, projectName: string, sessionId: string, folder: string): string {
   return [dataDir, projectName, sessionId, folder].join('/')
+}
+
+/**
+ * The folder name of a project: readable, valid on every system, and unique
+ * through the hash, because two projects can share a name.
+ */
+export function projectFolder(root: string): string {
+  const tail = root.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(-60)
+  return (tail === '' ? 'project' : tail) + '-' + hash12(root)
+}
+
+/** The cycles to delete: all but the newest `keep`. Only folders named by a start time count. */
+export function oldCycles(cycles: { session: string; folder: string }[], keep = KEEP): { session: string; folder: string }[] {
+  return cycles
+    .filter((c) => /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d+Z$/.test(c.folder))
+    .sort((a, b) => (a.folder < b.folder ? 1 : a.folder > b.folder ? -1 : 0))
+    .slice(keep)
 }
 
 /** One line of scores.jsonl. */

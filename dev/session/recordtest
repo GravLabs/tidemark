@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Records and notices in a real session: only the newest 20 cycles stay, nothing
+# else is deleted, and the two notices appear once. Exits 0 or 1, cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export TIDEMARK_MANIFEST="$HERE/.manifest-recordtest.json"
+export TIDEMARK_SETTINGS='{"enabledPlugins": {"compact-plus@compact-plus": true}}'
+S="python3 $HERE/session.py"
+COPY="$(mktemp -d /tmp/tidemark-record-XXXXXX)"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "${COPY:?}"; }
+trap cleanup EXIT
+fail() { echo "recordtest: FAIL: $*"; $S show 20; exit 1; }
+see() { for _ in $(seq 100); do $S show 60 | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
+wait_for() { for _ in $(seq 100); do [ "$(eval "$1")" = "$2" ] && return 0; sleep 0.2; done; return 1; }
+
+# A plugin that was only ever tested on an old release.
+cp -r "$HERE/../../plugin" "$COPY/plugin"
+sed -i "s/^export const TESTED = .*/export const TESTED = ['2.1.1']/" "$COPY/plugin/src/notices.ts"
+
+$S start "$COPY/plugin" >/dev/null || fail "start"
+see "not tested on Claude Code 2.1" || fail "no notice about the release"
+see "compact-plus also manages compactions" || fail "no notice about the other plugin"
+echo "recordtest notices: PASS"
+
+$S set-replies "$(cat "$HERE/replies-now.json")" || fail "replies"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT and the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt one"
+$S wait-log "PROMPT-ONE" >/dev/null || fail "prompt one never reached the API"
+sleep 2
+DATA="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['cfg'])")/plugins/data/tidemark-inline"
+$S say "/tidemark now" || fail "tidemark now"
+wait_for 'find "$DATA" -name receipt.json | wc -l' 1 || fail "no record of the first cycle"
+PROJECT="$(dirname "$(dirname "$(dirname "$(find "$DATA" -name receipt.json)")")")"
+
+# 22 older cycles in another session, one holding a file that is not ours, and
+# a link to a folder elsewhere.
+python3 - "$PROJECT" "$COPY" <<'PY'
+import os, sys
+project, copy = sys.argv[1:]
+for i in range(1, 23):
+    d = f'{project}/older/2026-01-{i:02}T10-00-00-000Z'
+    os.makedirs(d)
+    for n in ('map.json', 'probes.json', 'receipt.json'):
+        open(f'{d}/{n}', 'w').write('{}')
+open(f'{project}/older/2026-01-01T10-00-00-000Z/mine.txt', 'w').write('keep me')
+os.makedirs(f'{copy}/elsewhere/2025-01-01T10-00-00-000Z')
+open(f'{copy}/elsewhere/2025-01-01T10-00-00-000Z/map.json', 'w').write('{}')
+os.symlink(f'{copy}/elsewhere', f'{project}/linked')
+PY
+$S say "PROMPT-TWO go on" || fail "prompt two"
+$S wait-log "PROMPT-TWO" >/dev/null || fail "prompt two never reached the API"
+sleep 3
+$S say "/tidemark now" || fail "second tidemark now"
+wait_for 'find "$PROJECT" -name receipt.json | wc -l' 20 || fail "want 20 records, found $(find "$PROJECT" -name receipt.json | wc -l)"
+sleep 1
+[ "$(find "$PROJECT" -name receipt.json | wc -l)" = 20 ] || fail "it went on deleting"
+[ -f "$PROJECT/older/2026-01-01T10-00-00-000Z/mine.txt" ] || fail "it deleted a file that is not ours"
+[ -f "$COPY/elsewhere/2025-01-01T10-00-00-000Z/map.json" ] || fail "it followed a link and deleted there"
+[ -f "$PROJECT/scores.jsonl" ] || fail "the scores are gone"
+[ -d "$PROJECT/older/2026-01-22T10-00-00-000Z" ] && [ ! -e "$PROJECT/older/2026-01-02T10-00-00-000Z" ] || fail "it did not delete the oldest"
+echo "recordtest records: PASS"
+[ -n "${SHOW_MODES:-}" ] && { find "$DATA" -maxdepth 4 | head -12 | xargs -d '\n' stat -c '%a %n' | sed "s#$DATA##"; stat -c '%a %n' "$DATA" "$DATA/.." "$DATA/../../.."; }
+echo "recordtest: PASS"
