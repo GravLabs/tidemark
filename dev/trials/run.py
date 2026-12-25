@@ -29,6 +29,12 @@ COMMON = dict(PATH='/usr/bin:/bin', TERM='xterm-256color', LANG='C.UTF-8', DISAB
 def environment(engine, root):
     """local: a local model, in a config folder of its own. cloud: your normal CLI login, without your
     settings, hooks, plugins or MCP servers."""
+    if engine.startswith('fake:'):
+        cfg = os.path.join(root, 'cfg')
+        os.makedirs(cfg)
+        with open(os.path.join(cfg, '.claude.json'), 'w') as f:
+            json.dump({'hasCompletedOnboarding': True, 'theme': 'dark'}, f)
+        return dict(COMMON, HOME=os.path.join(root, 'home'), CLAUDE_CONFIG_DIR=cfg, ANTHROPIC_BASE_URL='http://127.0.0.1:' + engine[5:], ANTHROPIC_AUTH_TOKEN='dummy'), ['--model', 'claude-sonnet-5-6']
     if engine == 'cloud':
         return dict(COMMON, HOME=os.path.expanduser('~')), ['--model', 'claude-sonnet-5-6', '--effort', 'low']
     with open(os.path.join(REPO, 'pods/.claude/settings.local.json')) as f:
@@ -53,7 +59,8 @@ def filler(path, seed, lines=420):
 
 
 class Session:
-    def __init__(self, engine, scenario, seed, reads, commit):
+    def __init__(self, engine, scenario, seed, reads, commit, resume=None):
+        """resume(config folder, project folder) may write a session file; it returns the id to resume."""
         self.root = tempfile.mkdtemp(prefix='tidemark-trial-', dir='/tmp')
         self.out = os.path.join(self.root, 'out')
         self.proj = os.path.join(self.root, 'proj')
@@ -72,6 +79,8 @@ class Session:
         with open(reg, 'w') as f:
             f.write(text)
         env, args = environment(engine, self.root)
+        if resume:
+            args = [*args, '--resume', resume(env.get('CLAUDE_CONFIG_DIR') or os.path.join(env['HOME'], '.claude'), self.proj)]
         # The start script reads the environment from a private file, so no token appears in a process list.
         start = os.path.join(self.root, 'start.json')
         with os.fdopen(os.open(start, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
