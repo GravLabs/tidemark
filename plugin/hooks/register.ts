@@ -12,6 +12,7 @@ import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { recordDir, recordFiles, scoreLine } from '../src/store'
 import type { Receipt } from '../src/store'
+import { usageLine, hash12, kindCounts, staleFiles } from '../src/usage'
 
 const COMPACT_INSTRUCTIONS =
   'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
@@ -19,6 +20,7 @@ const PREPARE_BUDGET_MS = 90000
 const POLL_MS = 200
 const STALE_FRACTION = 0.95
 const STALE_LIMIT = 2
+const PLUGIN_VERSION = '0.0.1'
 let budgetMs = 90000
 let waitMs = 20000
 
@@ -44,6 +46,12 @@ type Cycle = {
   late: boolean
   folder: string
   deadlineFired: boolean
+  /** How the cycle started: auto, asked or other_compaction. */
+  startedBy: 'auto' | 'asked' | 'other_compaction'
+  /** Why preparation failed, when it did. */
+  whyNot: string | null
+  /** Input, cached and output tokens of our own requests this cycle. */
+  tok: { input: number; cached: number; output: number }
 }
 
 let S: InternalState = initialState()
@@ -65,6 +73,14 @@ let loggedNoData = false
 let waitNo = 0
 // Whether a compaction may start by itself: /tidemark off, kept across sessions.
 let autoOn = true
+// Usage recording: /tidemark usage off, kept across sessions; the session id
+// and project path name the one file this session writes.
+let usageOn = true
+let usageSid = ''
+let usageRoot = ''
+// Why the quiet wait ended, set by whoever ends it; 'unknown' when nothing says.
+let waitEndReason = 'unknown'
+let waitStartedAt = 0
 
 // Status lines: the engine puts our name in front and cuts them at the width
 // of the terminal, so the part that matters comes first and fits 80 columns.
@@ -118,6 +134,8 @@ async function feedQuiet($: any): Promise<void> {
   const key = q.idle + '/' + q.draftEmpty
   if (key === lastQuiet) return
   lastQuiet = key
+  // Why a running wait would end here: a full box is typing, anything else busy.
+  if (S.waiting) waitEndReason = q.draftEmpty ? 'busy' : 'typing'
   await run($, step(S, { type: 'quiet', idle: q.idle, draftEmpty: q.draftEmpty }))
 }
 
@@ -128,6 +146,56 @@ function signalOf(mine: Cycle): AbortSignal | undefined {
 function totalTokens(usage: any): number {
   if (!usage) return 0
   return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+}
+
+function usageOf(usage: any): { input: number; cached: number; output: number } {
+  return {
+    input: usage?.input_tokens ?? 0,
+    cached: (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0),
+    output: usage?.output_tokens ?? 0,
+  }
+}
+
+/** Add a request's token use to the cycle's running total. */
+function addTok(usage: any): void {
+  if (cycle === null) return
+  const u = usageOf(usage)
+  cycle.tok.input += u.input
+  cycle.tok.cached += u.cached
+  cycle.tok.output += u.output
+}
+
+/**
+ * One usage line, written without being awaited: usage never delays, changes
+ * or breaks a cycle, and every error is swallowed. One file per session,
+ * because $.fs has no append.
+ */
+// Writes are serialized so two lines of one session never lose each other;
+// the chain never rejects, so a failed write cannot stop the next.
+let usageChain: Promise<void> = Promise.resolve()
+
+function emitUsage($: any, event: string, extra: Record<string, unknown>): void {
+  if (!usageOn || dataDir === null || usageSid === '') return
+  usageChain = usageChain.then(async () => {
+    const path = dataDir + '/usage/' + usageSid + '.jsonl'
+    let prior = ''
+    try {
+      prior = await $.fs.read(path)
+    } catch {
+      /* the first line of this session */
+    }
+    const base = {
+      at: new Date().toISOString(),
+      session: hash12(usageSid),
+      project: hash12(usageRoot),
+      pluginVersion: PLUGIN_VERSION,
+      claudeCodeVersion: (await $.session.version()).version,
+      model: await $.session.model(),
+    }
+    await $.fs.write(path, prior + usageLine(base, event, extra) + '\n')
+  }).catch(() => {
+    /* usage never breaks a cycle */
+  })
 }
 
 // ---- the action executor ----
@@ -143,6 +211,11 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
     } else if (action.type === 'cancelWait') {
       waitNo += 1
       $.ui.status(undefined)
+      emitUsage($, 'wait_end', {
+        seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
+        why: waitEndReason,
+      })
+      waitEndReason = 'unknown'
     } else if (action.type === 'prepare') {
       if (request === 'asked') request = 'running'
       if (S.origin === 'own') $.ui.status(PREPARING)
@@ -183,7 +256,10 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
 async function quietWait($: any): Promise<void> {
   waitNo += 1
   const my = waitNo
-  const end = (await $.clock.now()) + waitMs
+  waitStartedAt = await $.clock.now()
+  waitEndReason = 'unknown'
+  emitUsage($, 'wait_start', { fill: S.fill })
+  const end = waitStartedAt + waitMs
   while (waitNo === my) {
     const left = end - (await $.clock.now())
     if (left <= 0) break
@@ -193,7 +269,14 @@ async function quietWait($: any): Promise<void> {
     await $.clock.sleep(Math.min(POLL_MS, left))
     if (waitNo === my) await feedQuiet($)
   }
-  if (waitNo === my) await run($, step(S, { type: 'waited' }))
+  if (waitNo === my) {
+    emitUsage($, 'wait_end', {
+      seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
+      why: 'ran',
+    })
+    waitEndReason = 'unknown'
+    await run($, step(S, { type: 'waited' }))
+  }
 }
 
 // ---- prepare ----
@@ -204,7 +287,10 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
     const r = await $.model.fork({ prompt }, { signal })
     // A cancel that lands while the fork runs must not send the next fork.
     if (signal?.aborted) return null
-    if (r.isAnswered) return { text: r.text, tokens: totalTokens(r.usage) }
+    if (r.isAnswered) {
+      addTok(r.usage)
+      return { text: r.text, tokens: totalTokens(r.usage), usage: r.usage }
+    }
   }
   return null
 }
@@ -234,6 +320,7 @@ async function gradeAll($: any, probes: Probe[], answers: Record<string, string>
     let parsed: Grade[] | null = null
     for (let attempt = 0; attempt < 2 && parsed === null; attempt++) {
       const r = await $.model.complete({ model: await $.session.model(), prompt: graderPrompt(items) }, { signal })
+      addTok(r.usage)
       const g = parseGrades(r.isAnswered ? r.text : '', items.map((i) => i.id))
       if (g.ok) parsed = g.value
     }
@@ -259,6 +346,9 @@ async function doPrepare($: any): Promise<void> {
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
     restoreFailed: false, late: false, folder: '', deadlineFired: false,
+    startedBy: request === 'asked' || request === 'running' ? 'asked' : S.origin === 'foreign' ? 'other_compaction' : 'auto',
+    whyNot: null,
+    tok: { input: 0, cached: 0, output: 0 },
   }
   cycle = mine
   mine.folder = new Date(mine.startedAt).toISOString().replace(/[:.]/g, '-')
@@ -272,6 +362,7 @@ async function doPrepare($: any): Promise<void> {
     await $.clock.sleep(budgetMs)
     if (cycle === mine && S.phase === 'PREPARE') {
       mine.deadlineFired = true
+      mine.whyNot = 'timeout'
       abort?.abort()
       await finishPrepared($, my, false)
     }
@@ -292,6 +383,7 @@ async function doPrepare($: any): Promise<void> {
       const reply = await forkAsk($, mapPrompt(problem), signal)
       const parsed = reply === null ? { ok: false as const, error: 'no reply' } : parseMap(reply.text)
       if (!parsed.ok) {
+        mine.whyNot = reply === null ? 'no_reply' : 'unreadable_map'
         problem = 'The first reply did not parse: ' + parsed.error + '. Send the whole map again as JSON only.'
         continue
       }
@@ -301,6 +393,7 @@ async function doPrepare($: any): Promise<void> {
         const kinds = new Set(v.kept.map((p) => p.kind))
         const missing = !kinds.has('goal') ? 'no goal probe' : !kinds.has('next_step') ? 'no next_step probe' : null
         const reason = missing ?? 'only ' + v.kept.length + ' probes, fewer than 4'
+        mine.whyNot = 'missing_questions'
         problem = 'The first reply left out ' + reason + '. Send the whole map again as JSON only.'
         continue
       }
@@ -315,11 +408,17 @@ async function doPrepare($: any): Promise<void> {
     cycle.dropped = validated.dropped
 
     const baseline = await forkAnswers($, validated.kept, signal)
-    if (baseline === null || cycle !== mine) return finishPrepared($, my, false)
+    if (baseline === null || cycle !== mine) {
+      if (baseline === null) mine.whyNot = 'no_reply'
+      return finishPrepared($, my, false)
+    }
     cycle.answers = baseline.answers
     cycle.baselineTokens = baseline.tokens
     const grades = await gradeAll($, validated.kept, baseline.answers, signal)
-    if (grades === null || cycle !== mine) return finishPrepared($, my, false)
+    if (grades === null || cycle !== mine) {
+      if (grades === null) mine.whyNot = 'no_reply'
+      return finishPrepared($, my, false)
+    }
     cycle.baseline = grades
     const kept = dropFailedBaseline(validated.kept, grades)
     cycle.kept = kept
@@ -327,17 +426,33 @@ async function doPrepare($: any): Promise<void> {
     // leave at least four probes of any kind, so one partly right answer
     // about the goal no longer voids the whole measurement.
     cycle.measured = hasRequired(validated.kept) && kept.length >= 4
+    if (!cycle.measured) mine.whyNot = 'too_few_after_baseline'
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
   } catch {
     // An aborted fork rejects; the deadline killer already sent prepared
     // false when it aborted, any other abort must still end the cycle.
-    if (!signal.aborted || !mine.deadlineFired) return finishPrepared($, my, false)
+    if (!signal.aborted || !mine.deadlineFired) {
+      if (signal.aborted) mine.whyNot = 'cancelled'
+      return finishPrepared($, my, false)
+    }
   }
 }
 
 async function finishPrepared($: any, my: number, ok: boolean): Promise<void> {
   if (cycleNo !== my) return
+  const mine = cycle
+  if (mine) {
+    emitUsage($, 'prepare_end', {
+      startedBy: mine.startedBy,
+      ok,
+      whyNot: mine.whyNot,
+      ms: mine.preparedMs,
+      entries: mine.map?.entries.length ?? 0,
+      questions: mine.kept.length,
+      dropped: mine.dropped.length,
+    })
+  }
   await run($, step(S, { type: 'prepared', ok }))
 }
 
@@ -355,10 +470,26 @@ async function doCompact($: any): Promise<void> {
         mine.before = result.tokensBefore ?? null
         mine.after = result.tokensAfter ?? null
       }
+      emitUsage($, 'compact_end', {
+        startedBy: mine.startedBy,
+        ok: !('skip' in result),
+        tokensBefore: mine.before,
+        tokensAfter: mine.after,
+        ms: mine.compactedMs,
+      })
     }
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
   } catch {
     if (cycle !== mine) return
+    if (mine) {
+      emitUsage($, 'compact_end', {
+        startedBy: mine.startedBy,
+        ok: false,
+        tokensBefore: null,
+        tokensAfter: null,
+        ms: (await $.clock.now()) - started,
+      })
+    }
     await run($, step(S, { type: 'compacted', ok: false }))
   }
 }
@@ -368,10 +499,27 @@ async function doQuiz($: any): Promise<void> {
   if (mine === null) return
   const probes = mine.kept
   const started = await $.clock.now()
+  const quizEnd = (ok: boolean, grades: Grade[] | null): void => {
+    const sc = score(grades ?? [])
+    emitUsage($, 'quiz_end', {
+      ok,
+      score: sc.score,
+      correct: sc.correct,
+      partial: sc.partial,
+      wrong: sc.wrong,
+      missed: sc.missed,
+      byKind: kindCounts(grades ?? [], probes),
+      late: mine.late,
+      ms: mine.quizMs,
+    })
+  }
   try {
     const reply = await forkAsk($, quizPrompt(probes), signalOf(mine))
     if (cycle !== mine) return
-    if (reply === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (reply === null) {
+      quizEnd(false, null)
+      return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    }
     // Compare forks with forks: the quiz is stale when it used at least the
     // baseline quiz's input tokens, because tools and system text inflate the
     // post-compaction size.
@@ -382,10 +530,16 @@ async function doQuiz($: any): Promise<void> {
       return
     }
     const answers = parseAnswers(reply.text, probes)
-    if (!answers.ok) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (!answers.ok) {
+      quizEnd(false, null)
+      return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    }
     const grades = await gradeAll($, probes, answers.value, signalOf(mine))
     if (cycle !== mine) return
-    if (grades === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    if (grades === null) {
+      quizEnd(false, null)
+      return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
+    }
     mine.answers = answers.value
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
@@ -395,9 +549,11 @@ async function doQuiz($: any): Promise<void> {
     lastScore = score(grades).score
     // With something lost, the line waits until it has been put back.
     if (lost === 0) $.ui.log(finalLine(score(grades), 0))
+    quizEnd(true, grades)
     await run($, step(S, { type: 'quizGraded', ok: true, lost }))
   } catch {
     if (cycle !== mine) return
+    quizEnd(false, null)
     await run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
   }
 }
@@ -455,11 +611,17 @@ async function doRestore($: any): Promise<void> {
       // The line waits for the append so it never claims a restore that failed.
       $.ui.log(finalLine(score(mine.grades ?? []), lost.length))
     }
+    emitUsage($, 'restore_end', {
+      ok: !('deny' in result),
+      putBack: 'deny' in result ? 0 : lost.length,
+      unchecked: unchecked.length,
+    })
     await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
   } catch {
     if (cycle !== mine) return
     mine.restoreFailed = true
     $.ui.log(restoreDeniedLine(score(mine.grades ?? [])))
+    emitUsage($, 'restore_end', { ok: false, putBack: 0, unchecked: 0 })
     await run($, step(S, { type: 'restoreAdded', ok: false }))
   }
 }
@@ -476,6 +638,10 @@ async function doAudit($: any): Promise<void> {
     const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers, signalOf(mine))) ?? []
     if (cycle !== mine) return
     mine.audit = auditOutcome(lost, grades)
+    emitUsage($, 'audit_end', {
+      passed: mine.audit.status === 'RESTORED',
+      stillMissing: mine.audit.missing.length,
+    })
     if (dataDir !== null) {
       await updateReceipt($, mine, mine.audit.status)
     }
@@ -488,6 +654,7 @@ async function doAudit($: any): Promise<void> {
     await run($, step(S, { type: 'audited' }))
   } catch {
     if (cycle !== mine) return
+    emitUsage($, 'audit_end', { passed: false, stillMissing: null })
     await run($, step(S, { type: 'audited' }))
   }
 }
@@ -556,6 +723,7 @@ async function doRecord($: any): Promise<void> {
     const grades = mine.grades ?? []
     const sc = score(grades)
     const lost = grades.filter((g) => g.verdict !== 'correct').length
+    emitUsage($, 'tokens', { input: mine.tok.input, cached: mine.tok.cached, output: mine.tok.output })
     // The status never claims more than we know: the score comes from the
     // record action's grades, not from the cycle's own opinion.
     let status: Receipt['status']
@@ -596,6 +764,7 @@ async function doRecord($: any): Promise<void> {
 
 async function runNow($: any): Promise<void> {
   request = 'asked'
+  if (S.waiting) waitEndReason = 'asked'
   // Send the current quiet state first, so a session that is already quiet
   // does not wait for the next turn.
   await feedQuiet($)
@@ -619,6 +788,7 @@ async function runNow($: any): Promise<void> {
 
 async function afterTurn($: any, e: any): Promise<void> {
   try {
+    if (S.waiting && e.reason !== 'answer') waitEndReason = 'esc'
     await run($, step(S, { type: 'turnEnded', reason: e.reason, fill: await fillOf($) }))
     if (e.reason !== 'answer') await run($, step(S, { type: 'stopped' }))
     await feedQuiet($)
@@ -640,6 +810,7 @@ async function afterTurn($: any, e: any): Promise<void> {
 export const register: Register = (on, options: any) => {
   budgetMs = Number(options?.prepareBudgetMs) > 0 ? Number(options.prepareBudgetMs) : 90000
   waitMs = Number(options?.quietWaitMs) > 0 ? Number(options.quietWaitMs) : 20000
+  usageOn = options?.usageLog !== false
   on('session.start', async ($: any, e: any, next: any) => {
     try {
       autoOn = (await $.store.get('auto')) !== false
@@ -660,10 +831,69 @@ export const register: Register = (on, options: any) => {
     } catch {
       dataDir = null
     }
+    // Usage recording: kept across sessions like the on/off, one file per
+    // session; files older than 180 days go at start.
+    try {
+      usageOn = (await $.store.get('usage')) !== false
+    } catch {
+      usageOn = true
+    }
+    usageSid = ''
+    usageRoot = ''
+    try {
+      usageSid = await $.session.id()
+    } catch {
+      /* no id, no usage file */
+    }
+    try {
+      usageRoot = await $.session.root()
+    } catch {
+      /* unknown project */
+    }
+    if (dataDir !== null && usageSid !== '') {
+      try {
+        const dir = dataDir + '/usage'
+        const listed: any[] = await $.fs.list(dir)
+        const names = listed.map((e) => (typeof e === 'string' ? e : e?.name)).filter((n): n is string => typeof n === 'string')
+        const mtimes = new Map<string, number | null>()
+        for (const name of names) {
+          try {
+            const st: any = await $.fs.stat(dir + '/' + name)
+            mtimes.set(name, st?.mtimeMs ?? (st?.mtime ? new Date(st.mtime).getTime() : null))
+          } catch {
+            mtimes.set(name, null)
+          }
+        }
+        const old = staleFiles(names, (name) => mtimes.get(name) ?? null, Date.now())
+        for (const name of old) await $.fs.remove(dir + '/' + name)
+      } catch {
+        /* no folder yet */
+      }
+    }
+    // The compaction point in tokens, and whether a percentage is set.
+    let point: number | null = null
+    let percentSet = false
+    try {
+      const usage = await $.session.usage({ breakdown: 'summary' })
+      const threshold = usage.context?.breakdown?.autoCompactThreshold ?? null
+      if (threshold !== null && threshold > 0) {
+        let percent: string | undefined
+        try {
+          percent = await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE')
+          percentSet = percent !== undefined && percent !== null && percent !== ''
+        } catch {
+          /* without it, the reported point is the best we have */
+        }
+        point = compactionPoint(threshold, percent)
+      }
+    } catch {
+      /* unknown point */
+    }
+    emitUsage($, 'session_start', { auto: autoOn, compactionPoint: point, percentSet })
     await $.command.register({
       name: 'tidemark',
       description: 'Measure what the session still knows after compaction.',
-      argumentHint: '[now | on | off]',
+      argumentHint: '[now | on | off | usage [on|off]]',
     })
     return next(e)
   })
@@ -678,6 +908,7 @@ export const register: Register = (on, options: any) => {
     }
     if (args === 'on' || args === 'off') {
       autoOn = args === 'on'
+      if (S.waiting) waitEndReason = 'off'
       let kept = true
       try {
         await $.store.set('auto', autoOn)
@@ -691,6 +922,51 @@ export const register: Register = (on, options: any) => {
           (autoOn
             ? 'TIDEMARK: on. It compacts by itself at a quiet moment when the context fills up.'
             : 'TIDEMARK: off. It does nothing by itself; /tidemark now still works.') + (kept ? '' : ' Only for this session: the setting could not be saved.'),
+      }
+    }
+    if (args === 'usage' || args === 'usage on' || args === 'usage off') {
+      const sub = args.slice('usage'.length).trim()
+      if (sub === 'on' || sub === 'off') {
+        usageOn = sub === 'on'
+        let kept = true
+        try {
+          await $.store.set('usage', usageOn)
+        } catch {
+          kept = false
+        }
+        return {
+          text:
+            'TIDEMARK: usage logging ' + sub + '.' +
+            (kept ? '' : ' Only for this session: the setting could not be saved.'),
+        }
+      }
+      // Status: on or off, where the files are, and a three-line summary.
+      const path = dataDir === null || usageSid === '' ? null : dataDir + '/usage/' + usageSid + '.jsonl'
+      let cycles = 0
+      let scoreLineText = 'no measured compaction yet'
+      let lastEvent = 'nothing recorded'
+      if (path !== null) {
+        try {
+          for (const line of (await $.fs.read(path)).split('\n')) {
+            if (line.trim() === '') continue
+            try {
+              const o = JSON.parse(line)
+              lastEvent = String(o.event ?? 'unknown')
+              if (o.event === 'prepare_end') cycles += 1
+              if (o.event === 'quiz_end' && typeof o.score === 'number') scoreLineText = 'last score ' + o.score + ' of 100'
+            } catch {
+              /* skip a broken line */
+            }
+          }
+        } catch {
+          /* nothing recorded yet */
+        }
+      }
+      return {
+        text:
+          'TIDEMARK: usage logging ' + (usageOn ? 'on' : 'off') + '. Files: ' + (path ?? 'no plugin data folder') + '.\n' +
+          cycles + (cycles === 1 ? ' cycle' : ' cycles') + ' recorded this session.\n' +
+          scoreLineText + '. Last event: ' + lastEvent + '.',
       }
     }
     const fill = await fillOf($)
@@ -712,6 +988,7 @@ export const register: Register = (on, options: any) => {
       // The machine now counts the session as busy, so the next quiet reading
       // is news even if it looks like the last one.
       lastQuiet = ''
+      if (S.waiting) waitEndReason = 'prompt'
       await run($, step(S, { type: 'promptSubmitted' }))
     }
     return next(e)
@@ -724,6 +1001,7 @@ export const register: Register = (on, options: any) => {
     // Switched off, we leave it alone, unless a cycle of ours is under way.
     if (!autoOn && (S.phase === 'WATCH' || S.phase === 'DUE' || S.phase === 'COOL')) return next(e)
     inHook = true
+    if (S.waiting) waitEndReason = 'other_compaction'
     try {
       await run($, step(S, { type: 'foreignCompaction' }))
       // If the machine is in PREPARE, wait until it says letRun (or leaves
@@ -738,6 +1016,15 @@ export const register: Register = (on, options: any) => {
     try {
       result = await next(e)
     } catch {
+      if (cycle) {
+        emitUsage($, 'compact_end', {
+          startedBy: cycle.startedBy,
+          ok: false,
+          tokensBefore: null,
+          tokensAfter: null,
+          ms: (await $.clock.now()) - compactStart,
+        })
+      }
       await run($, step(S, { type: 'compacted', ok: false }))
       inHook = false
       return { skip: 'compaction failed' }
@@ -750,6 +1037,13 @@ export const register: Register = (on, options: any) => {
         cycle.before = result.tokensBefore ?? null
         cycle.after = result.tokensAfter ?? null
       }
+      emitUsage($, 'compact_end', {
+        startedBy: cycle.startedBy,
+        ok: !('skip' in result),
+        tokensBefore: cycle.before,
+        tokensAfter: cycle.after,
+        ms: cycle.compactedMs,
+      })
     }
     // No quiz inside the hook: a fork there still sees the old conversation.
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
@@ -762,11 +1056,13 @@ export const register: Register = (on, options: any) => {
   // is something of ours to cancel. Not awaited: a key waits 50 ms at most.
   on('ui.key', { component: 'Prompt', key: 'escape' }, ($: any, e: any, next: any) => {
     if (!S.waiting && (S.phase !== 'PREPARE' || S.origin !== 'own')) return next(e)
+    if (S.waiting) waitEndReason = 'esc'
     void run($, step(S, { type: 'stopped' }))
     return {}
   })
 
   on('session.stop', async ($: any, e: any, next: any) => {
+    if (S.waiting) waitEndReason = 'session_end'
     await run($, step(S, { type: 'stopped' }))
     return next(e)
   })
