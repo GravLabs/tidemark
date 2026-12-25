@@ -105,7 +105,7 @@ async function measure($: any, cfg: any): Promise<void> {
   if (c.skip) throw new Error('compaction skipped: ' + c.skip)
   rec.compact = { before: c.tokensBefore, after: c.tokensAfter, summary: c.messages[0]?.text, kept: c.messages.length - 1, ms: (await $.clock.now()) - from }
   await save($)
-  for (const n of [1, 2]) {
+  for (const n of cfg.once ? [1] : [1, 2]) {
     if (rec.measured) await quiz($, 'after' + n, kept)
     await quiz($, 'hiddenAfter' + n, cfg.hidden)
   }

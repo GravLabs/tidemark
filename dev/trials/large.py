@@ -72,7 +72,7 @@ def play(engine, size, seed, arm, commit):
         # A resumed session has nothing to ask on the side about until it has answered once.
         session.turn('Back again. Reply with just OK.', limit=1500)
         hidden = run.hidden(facts)
-        r = session.trial('1', dict(hidden=hidden, maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
+        r = session.trial('1', dict(hidden=hidden, once=True, maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
         out.update(calls=[{k: v for k, v in c.items() if k != 'text'} for c in r.get('calls', [])], model=r.get('model'), compact=r.get('compact'), measured=r.get('measured'),
                    note=r.get('note'), own=(r.get('after1') or {}).get('score'), problems=r.get('badReplies', []) + r.get('mapProblems', []))
         if not r.get('measured') and not ARMS[arm].get('bare'):
