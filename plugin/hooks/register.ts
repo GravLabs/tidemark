@@ -209,6 +209,8 @@ async function doPrepare($: any): Promise<void> {
   }
   cycle = mine
   mine.folder = new Date(mine.startedAt).toISOString().replace(/[:.]/g, '-')
+  // A new cycle ends the old one's requests: nothing would use the replies.
+  abort?.abort()
   abort = new AbortController()
   const signal = abort.signal
   // One deadline per preparation: after it the forks are aborted and the

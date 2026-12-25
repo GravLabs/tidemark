@@ -48,6 +48,7 @@ function engine(on: any) {
   })
   on('fs.read', () => { throw new Error('missing') })
   on('session.stop', () => ({ isTurnRunning: false }))
+  on('turn.complete', () => ({ text: 'ok' }))
   on('session.end', () => { x.isSmall = false; return { sessionId: 's' } })
   on('session.append', async (_: any, e: any, next: any) => {
     if (x.append === 'deny') return { deny: 'not now' }
@@ -89,6 +90,9 @@ async function start($: any, on: any) {
 }
 
 const now = ($: any) => $.command.run({ command: 'tidemark', args: 'now' })
+
+const typedCompact = ($: any) => $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'the talk', toolUses: [] }] })
+const turn = ($: any) => $.turn.complete({ reason: 'answer', answer: 'ok', turnId: 't', durationMs: 1 })
 
 /** Play a cycle up to its quiz; the quiz reply is held. Returns the quiz's index. */
 async function toQuiz($: any, x: ReturnType<typeof engine>): Promise<number> {
@@ -288,3 +292,119 @@ test('a disk error does not stop the note', async ($: any, on: any) => {
   expect(x.notes[0].includes('Full map')).toBe(false)
   expect(x.logs[0]).toBe('TIDEMARK: kept 75 of 100. Put back 1 item.')
 })
+
+for (const late of ['good', 'unreadable', 'none'] as const) {
+  test('a typed /compact during the quiz: the old quiz reply changes nothing, the new cycle is measured (' + late + ')', async ($: any, on: any) => {
+    const x = await start($, on)
+    const old = await toQuiz($, x)
+    // From here on the conversation is whole again for the new preparation.
+    x.isSmall = false
+    const typed = typedCompact($)
+    await until(() => x.forks.length === old + 2, 'the map request of the new cycle')
+    const lines = x.logs.length
+    if (late === 'good') x.forks[old].answer(answers(['p2', 'p3']))
+    if (late === 'unreadable') x.forks[old].answer('no json here')
+    if (late === 'none') x.forks[old].none()
+    await tick(150)
+    expect(x.logs.length).toBe(lines)
+    expect(x.compactions).toBe(1)
+    x.forks[old + 1].answer(MAP)
+    await until(() => x.forks.length === old + 3, 'the baseline quiz of the new cycle')
+    x.forks[old + 2].answer(answers())
+    await typed
+    expect(x.compactions).toBe(2)
+    // No quiz until a turn has followed.
+    await tick(150)
+    expect(x.forks.length).toBe(old + 3)
+    await turn($)
+    await until(() => x.forks.length === old + 4, 'the quiz of the new cycle')
+    x.forks[old + 3].answer(answers(['p3']))
+    await until(() => x.notes.length === 1, 'the note')
+    await tick(150)
+    expect(x.logs.filter((l) => l.includes('kept 75 of 100. Put back 1 item.')).length).toBe(1)
+    expect(x.logs.some((l) => l.includes('kept 50'))).toBe(false)
+  })
+}
+
+/** A cycle that lost p3 and put it back; the next turn starts the audit. Returns the audit's index. */
+async function toAudit($: any, x: ReturnType<typeof engine>): Promise<number> {
+  const quiz = await toQuiz($, x)
+  const notes = x.notes.length
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length > notes, 'the note')
+  await tick(100)
+  await turn($)
+  await until(() => x.forks.length > quiz + 1, 'the audit')
+  return quiz + 1
+}
+const only = (id: string, answer: string) => JSON.stringify({ answers: [{ id, answer }] })
+
+test('the audit asks only what was lost, stays quiet when it passes, and the next run works', async ($: any, on: any) => {
+  const x = await start($, on)
+  const audit = await toAudit($, x)
+  expect(x.forks[audit].prompt).toContain('Question 3?')
+  expect(x.forks[audit].prompt.includes('Question 1?')).toBe(false)
+  const lines = x.logs.length
+  x.forks[audit].answer(only('p3', 'value-3'))
+  await tick(150)
+  expect(x.logs.length).toBe(lines)
+  x.isSmall = false
+  x.compactions = 0
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+test('an audit that still misses something says what, once', async ($: any, on: any) => {
+  const x = await start($, on)
+  const audit = await toAudit($, x)
+  const lines = x.logs.length
+  x.forks[audit].answer(only('p3', 'not known'))
+  await until(() => x.logs.length > lines, 'the line')
+  await tick(150)
+  expect(x.logs.slice(lines)).toEqual(['TIDEMARK: still missing: value-3.'])
+})
+
+test('a typed /compact during our own preparation: one compaction, measured after the next turn', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  const typed = typedCompact($)
+  await tick(100)
+  expect(x.compactions).toBe(0)
+  x.forks[0].answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1].answer(answers())
+  await typed
+  await tick(100)
+  expect(x.compactions).toBe(1)
+  expect(x.forks.length).toBe(2)
+  await turn($)
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(100)
+  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+})
+
+for (const late of ['good', 'none'] as const) {
+  test('a typed /compact during the audit: the late audit changes nothing, the new cycle is measured (' + late + ')', async ($: any, on: any) => {
+    const x = await start($, on)
+    const audit = await toAudit($, x)
+    x.isSmall = false
+    const typed = typedCompact($)
+    await until(() => x.forks.length === audit + 2, 'the new map request')
+    const lines = x.logs.length
+    if (late === 'good') x.forks[audit].answer(only('p3', 'not known'))
+    else x.forks[audit].none()
+    await tick(150)
+    expect(x.logs.length).toBe(lines)
+    x.forks[audit + 1].answer(MAP)
+    await until(() => x.forks.length === audit + 3, 'the new baseline quiz')
+    x.forks[audit + 2].answer(answers())
+    await typed
+    await turn($)
+    await until(() => x.forks.length === audit + 4, 'the new quiz')
+    x.forks[audit + 3].answer(answers())
+    await until(() => x.logs.some((l) => l.includes('kept 100 of 100')), 'the new result line')
+  })
+}
