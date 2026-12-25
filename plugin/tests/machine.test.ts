@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { initialState, step } from '../src/machine'
-import type { State } from '../src/types'
+import type { Event, State } from '../src/types'
 
 /** A state that is due and quiet, one event away from PREPARE. */
 function dueQuiet(): State {
@@ -62,20 +62,25 @@ test('WATCH stays when fill is unknown or below the trigger', () => {
 
 // ---- Rule 3: DUE -> PREPARE at a quiet moment ----
 
-test('DUE goes to PREPARE with a prepare action at a quiet moment', () => {
-  const r = step(dueQuiet(), { type: 'quiet', idle: true, draftEmpty: true })
+test('DUE waits through a quiet moment before it prepares', () => {
+  const w = step(dueQuiet(), { type: 'quiet', idle: true, draftEmpty: true })
+  expect(w.state.phase).toBe('DUE')
+  expect(w.actions).toEqual([{ type: 'wait' }])
+  // Still quiet: the wait runs on, and is not started twice.
+  expect(step(w.state, { type: 'quiet', idle: true, draftEmpty: true }).actions).toEqual([])
+  const r = step(w.state, { type: 'waited' })
   expect(r.state.phase).toBe('PREPARE')
   expect(r.state.origin).toBe('own')
-  expect(r.actions).toEqual([{ type: 'prepare' }])
+  expect(r.actions).toEqual([{ type: 'cancelWait' }, { type: 'prepare' }])
 })
 
-test('the event that made it due can also make it quiet, and PREPARE follows at once', () => {
+test('the event that made it due can also start the wait', () => {
   const r = step(
     { ...initialState(), idle: true, draftEmpty: true },
     { type: 'turnEnded', reason: 'answer', fill: 90 },
   )
-  expect(r.state.phase).toBe('PREPARE')
-  expect(r.actions).toEqual([{ type: 'prepare' }])
+  expect(r.state.phase).toBe('DUE')
+  expect(r.actions).toEqual([{ type: 'wait' }])
 })
 
 test('DUE waits when the moment is not quiet', () => {
@@ -382,6 +387,8 @@ test('a full own cycle from WATCH to WATCH', () => {
   let r = step(s, { type: 'turnEnded', reason: 'answer', fill: 85 })
   expect(r.state.phase).toBe('DUE')
   r = step(r.state, { type: 'quiet', idle: true, draftEmpty: true })
+  expect(r.actions).toEqual([{ type: 'wait' }])
+  r = step(r.state, { type: 'waited' })
   expect(r.state.phase).toBe('PREPARE')
   r = step(r.state, { type: 'prepared', ok: true })
   expect(r.actions).toEqual([{ type: 'compact' }])
@@ -442,4 +449,57 @@ test('leaving DUE ends the manual exemption', () => {
   s = step(s, { type: 'compacted', ok: false }).state
   expect(s.phase).toBe('DUE')
   expect(step(s, { type: 'turnEnded', reason: 'answer', fill: 10 }).state.phase).toBe('WATCH')
+})
+
+// ---- The quiet wait before an automatic start ----
+
+function waiting(): State {
+  return step(dueQuiet(), { type: 'quiet', idle: true, draftEmpty: true }).state
+}
+const ENDS_THE_WAIT: [string, Event][] = [
+  ['a draft', { type: 'quiet', idle: true, draftEmpty: false }],
+  ['Esc', { type: 'stopped' }],
+  ['a new prompt', { type: 'promptSubmitted' }],
+  ['work in the session', { type: 'quiet', idle: false, draftEmpty: true }],
+]
+for (const [name, event] of ENDS_THE_WAIT) {
+  test('the wait ends with ' + name + ', and a wait that ends late starts nothing', () => {
+    const r = step(waiting(), event)
+    expect(r.state.phase).toBe('DUE')
+    expect(r.actions).toEqual([{ type: 'cancelWait' }])
+    const late = step(r.state, { type: 'waited' })
+    expect(late.state.phase).toBe('DUE')
+    expect(late.actions).toEqual([])
+  })
+}
+
+test('after a draft is gone, a new full wait starts; after Esc, only another normal turn starts one', () => {
+  const draft = step(waiting(), { type: 'quiet', idle: true, draftEmpty: false }).state
+  expect(step(draft, { type: 'quiet', idle: true, draftEmpty: true }).actions).toEqual([{ type: 'wait' }])
+  const esc = step(waiting(), { type: 'stopped' }).state
+  expect(step(esc, { type: 'quiet', idle: true, draftEmpty: true }).actions).toEqual([])
+  expect(step(esc, { type: 'turnEnded', reason: 'answer', fill: 85 }).actions).toEqual([{ type: 'wait' }])
+})
+
+test('asking during the wait starts at once', () => {
+  const r = step(waiting(), { type: 'manual' })
+  expect(r.state.phase).toBe('PREPARE')
+  expect(r.actions).toEqual([{ type: 'cancelWait' }, { type: 'prepare' }])
+})
+
+test('a compaction that is not ours ends the wait and is prepared', () => {
+  const r = step(waiting(), { type: 'foreignCompaction' })
+  expect(r.state.origin).toBe('foreign')
+  expect(r.actions).toEqual([{ type: 'cancelWait' }, { type: 'prepare' }])
+})
+
+test('switched off: nothing starts by itself, a wait ends, and asking still works', () => {
+  const off = step(waiting(), { type: 'auto', on: false })
+  expect(off.state.phase).toBe('WATCH')
+  expect(off.actions).toEqual([{ type: 'cancelWait' }])
+  const turn = step(off.state, { type: 'turnEnded', reason: 'answer', fill: 95 })
+  expect(turn.state.phase).toBe('WATCH')
+  expect(turn.actions).toEqual([])
+  expect(step(turn.state, { type: 'manual' }).actions).toEqual([{ type: 'prepare' }])
+  expect(step(turn.state, { type: 'auto', on: true }).actions).toEqual([{ type: 'wait' }])
 })

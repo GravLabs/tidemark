@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# The automatic start in a real terminal, with real keys. The compaction point
+# is 90,000 tokens: a fixed window of 200,000 and 50 percent, both from the
+# settings file. The quiet wait is cut to 8 seconds. Exits 0 or 1, always
+# cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+export TIDEMARK_MANIFEST="$HERE/.manifest-autotest.json"
+export TIDEMARK_SETTINGS='{"autoCompactWindow": 200000, "env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}}'
+S="python3 $HERE/session.py"
+COPY="$(mktemp -d /tmp/tidemark-auto-XXXXXX)"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "$COPY"; }
+trap cleanup EXIT
+fail() { echo "autotest: FAIL: $*"; $S show 14; exit 1; }
+see() { for _ in $(seq "${2:-50}"); do $S show 40 | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
+gone() { for _ in $(seq 25); do $S show 40 | grep -q "$1" || return 0; sleep 0.2; done; return 1; }
+count() { python3 -c "
+import json
+m = json.load(open('$TIDEMARK_MANIFEST'))
+print(sum(json.loads(l)['kind'] == '$1' for l in open(m['state'] + '/api.log')))"; }
+
+cp -r "$REPO/plugin" "$COPY/plugin"
+python3 - "$COPY/plugin/.claude-plugin/plugin.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['userConfig']['quietWaitMs']['default'] = 8000
+json.dump(d, open(sys.argv[1], 'w'), indent=2)
+PY
+
+$S start "$COPY/plugin" >/dev/null || fail "start"
+$S set-replies "$(cat "$HERE/replies-now.json")" || fail "replies"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one"
+$S wait-log "PROMPT-ONE" >/dev/null || fail "prompt one never reached the API"
+sleep 2
+$S show 40 | grep -q "compacting in" && fail "a notice at 22 percent"
+
+# 1. The notice, and typing.
+$S set-tokens 76000 || fail "tokens"
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two"
+see "Esc or typing cancels (context 84%)" || fail "no notice at 84 percent"
+$S type "my own words" || fail "typing"
+gone "compacting in" || fail "typing did not end the wait"
+sleep 9
+[ "$(count fork)" = 0 ] || fail "it started although a draft was in the box"
+$S show 40 | grep -q "my own words" || fail "the draft is gone"
+echo "autotest typing: PASS"
+
+# 2. After typing, it waits for the next reply. Then a new wait, and Esc.
+$S key C-u || fail "clear the box"
+sleep 9
+[ "$(count fork)" = 0 ] || fail "it started without a new reply"
+$S say "PROMPT-MORE of it" || fail "another prompt"
+see "compacting in" || fail "no new wait after another reply"
+$S key Escape || fail "escape"
+gone "compacting in" || fail "Esc did not end the wait"
+sleep 9
+[ "$(count fork)" = 0 ] || fail "it started after Esc"
+echo "autotest Esc: PASS"
+
+# 3. Off, another reply, on, and this time nobody stops it.
+$S say "/tidemark off" || fail "off"
+see "TIDEMARK: off." || fail "no answer to off"
+$S say "PROMPT-THREE more" || fail "prompt three"
+$S wait-log "PROMPT-THREE" >/dev/null || fail "prompt three never reached the API"
+sleep 10
+[ "$(count fork)" = 0 ] || fail "it started although it is off"
+echo "autotest off: PASS"
+# Slower replies, so that the preparation can be seen.
+$S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=1500; print(json.dumps(d))")" || fail "slow replies"
+$S say "/tidemark on" || fail "on"
+see "compacting in" || fail "no wait after on"
+$S set-tokens 9000 || fail "small again"
+see "preparing to compact" 60 || fail "it never started"
+see "TIDEMARK: kept" 100 || fail "no result line"
+[ "$(count summarize)" = 1 ] || fail "want one compaction, saw $(count summarize)"
+$S show 40 | grep -qE "compacting in|preparing to compact" && fail "the notice stayed on screen"
+$S say "PROMPT-FOUR after" || fail "prompt four"
+$S wait-log "PROMPT-FOUR" >/dev/null || fail "prompt four never reached the API"
+sleep 11
+[ "$(count summarize)" = 1 ] || fail "it compacted again at 10 percent"
+echo "autotest: PASS"

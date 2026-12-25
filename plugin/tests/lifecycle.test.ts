@@ -17,17 +17,28 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', badDisk: false, graders: null as null | ((text: string | null) => void)[] }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[] }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
   on('ui.log', (_: any, e: any) => { x.logs.push(e.text); return val(undefined) })
   // Long waits (the 90-second limit) never end here; short ones are real but brief.
-  on('clock.sleep', async (_: any, e: any) => { await (e.ms > 20000 ? new Promise(() => {}) : tick(Math.min(e.ms, 15))); return val(undefined) })
-  on('clock.now', () => val(Date.now()))
+  on('clock.sleep', async (_: any, e: any) => { 
+    if (e.ms > 20000) await new Promise(() => {})
+    await tick(Math.min(e.ms, 5))
+    x.time += e.ms
+    return val(undefined)
+  })
+  // The clock moves only when the plugin sleeps, so 20 seconds pass quickly.
+  on('clock.now', () => val(x.time))
+  on('ui.status', (_: any, e: any) => { x.status.push(e.text); return val(undefined) })
+  on('ui.toast', (_: any, e: any) => { x.toasts.push(e.text); return val(undefined) })
+  on('env.get', (_: any, e: any) => val(e.name === 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE' ? x.percent : undefined))
+  on('store.get', (_: any, e: any) => val(x.saved.get(e.key)))
+  on('store.set', (_: any, e: any) => { x.saved.set(e.key, e.value); return val(undefined) })
   on('session.info', () => val({ state: { status: 'idle' } }))
   on('prompt.read', () => val({ text: x.draft, cursor: 0 }))
-  on('session.usage', () => val(x.noUsage ? { context: { tokens: null, breakdown: { autoCompactThreshold: null } } } : { context: { tokens: 1000, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
+  on('session.usage', () => val(x.noUsage ? { context: { tokens: null, breakdown: { autoCompactThreshold: null } } } : { context: { tokens: x.tokens, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
   on('session.messages', () => val([{ role: 'user', content: PROBES.map((p) => p.expected).join(' ') }]))
   on('session.model', () => val('m'))
   // The grader answers at once, unless a test holds it; null makes the call reject.
@@ -449,4 +460,125 @@ test('the status after a finished cycle is "ready", and asks for a message only 
   await until(() => x.notes.length === 1, 'the note')
   await tick(100)
   expect(await status()).toContain('will recheck after your next message')
+})
+
+// ---- The automatic start. The compaction point is 5000 tokens, so 4250 is 85%. ----
+
+const notice = (x: ReturnType<typeof engine>) => x.status.at(-1) ?? ''
+/** Whether a full wait was announced since `from`; the scripted clock is too fast to catch it on screen. */
+const announced = (x: ReturnType<typeof engine>, from = 0) => x.status.slice(from).some((l) => l?.includes('compacting in 20 s'))
+
+test('at 85% after a reply: a notice that counts down 20 seconds, then the whole cycle', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 4250
+  await turn($)
+  await until(() => announced(x), 'the notice')
+  expect(notice(x)).toContain('(context 85%)')
+  expect(notice(x)).toContain('Esc or typing cancels')
+  const began = x.time
+  await until(() => notice(x).includes('compacting in 10 s'), 'the countdown')
+  expect(x.forks.length).toBe(0)
+  await until(() => x.forks.length === 1, 'the map request')
+  expect(x.time - began).toBeGreaterThan(18000)
+  expect(notice(x)).toContain('preparing to compact')
+  // With the engine's '  ⚠ tidemark: ' in front, all of it fits 80 columns.
+  for (const line of x.status) expect((line ?? '').length).toBeLessThan(66)
+  x.forks[0].answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1].answer(answers())
+  await until(() => x.forks.length === 3, 'the quiz')
+  expect(x.compactions).toBe(1)
+  expect(notice(x)).toBe('')
+  x.forks[2].answer(answers(['p3']))
+  await until(() => x.logs.length > 0, 'the result line')
+  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+})
+
+test('below 80% nothing happens', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 3950
+  await turn($)
+  await tick(700)
+  expect(x.status.filter(Boolean)).toEqual([])
+  expect(x.forks.length).toBe(0)
+})
+
+test('typing ends the wait; an empty box starts a new full wait', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 4250
+  await turn($)
+  await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
+  x.draft = 'my own words'
+  await until(() => notice(x) === '', 'the notice to go')
+  await tick(700)
+  expect(x.forks.length).toBe(0)
+  const from = x.status.length
+  x.draft = ''
+  await turn($)
+  await until(() => announced(x, from), 'a new full wait')
+})
+
+test('Esc ends the wait, and nothing starts until another reply', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 4250
+  await turn($)
+  await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
+  await $.session.stop({ isTurnRunning: false })
+  await tick(900)
+  expect(notice(x)).toBe('')
+  expect(x.forks.length).toBe(0)
+  const from = x.status.length
+  await turn($)
+  await until(() => announced(x, from), 'a new full wait')
+})
+
+test('/tidemark off ends the wait, lasts into the next session, and /tidemark now still works', async ($: any, on: any) => {
+  const x = await start($, on)
+  const say = async (args: string) => (await $.command.run({ command: 'tidemark', args })).text
+  x.tokens = 4250
+  await turn($)
+  await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
+  expect(await say('off')).toContain('TIDEMARK: off.')
+  await tick(700)
+  expect(notice(x)).toBe('')
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await turn($)
+  await tick(700)
+  expect(x.forks.length).toBe(0)
+  expect(await say('')).toContain('/tidemark on turns them on')
+  // A typed or automatic compaction is left alone as well.
+  await typedCompact($)
+  expect(x.forks.length).toBe(0)
+  x.compactions = 0
+  x.isSmall = false
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+test('/tidemark on starts a wait when it is due', async ($: any, on: any) => {
+  const x = await start($, on)
+  await $.command.run({ command: 'tidemark', args: 'off' })
+  x.tokens = 4250
+  await turn($)
+  await tick(300)
+  await $.command.run({ command: 'tidemark', args: 'on' })
+  await until(() => announced(x), 'the notice')
+})
+
+test('with nobody at the prompt nothing starts by itself', async ($: any, on: any) => {
+  const x = engine(on)
+  await $.session.start({ cwd: '/p', surface: null, isInteractive: false })
+  x.tokens = 4250
+  await turn($)
+  await tick(700)
+  expect(x.forks.length).toBe(0)
+})
+
+test('a percentage setting moves the start', async ($: any, on: any) => {
+  const x = await start($, on)
+  // 20% of the usable 18000 tokens is 3600, so 3000 tokens is 83%.
+  x.percent = '20'
+  x.tokens = 3000
+  await turn($)
+  await until(() => notice(x).includes('(context 83%)'), 'the notice')
 })

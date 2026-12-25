@@ -20,6 +20,7 @@ const POLL_MS = 200
 const STALE_FRACTION = 0.95
 const STALE_LIMIT = 2
 let budgetMs = 90000
+let waitMs = 20000
 
 type Cycle = {
   n: number
@@ -60,6 +61,19 @@ let inHook = false
 // The person's /tidemark now: 'asked' until its preparation starts, 'running' until that ends or is cancelled.
 let request: 'none' | 'asked' | 'running' = 'none'
 let loggedNoData = false
+// The quiet wait that counts; a higher number has replaced or ended it.
+let waitNo = 0
+// Whether a compaction may start by itself: /tidemark off, kept across sessions.
+let autoOn = true
+
+// Status lines: the engine puts our name in front and cuts them at the width
+// of the terminal, so the part that matters comes first and fits 80 columns.
+const PREPARING = 'preparing to compact · Esc or typing cancels'
+
+/** A new machine that keeps the person's on or off. */
+function fresh(): InternalState {
+  return step(initialState(), { type: 'auto', on: autoOn }).state as InternalState
+}
 
 // ---- small readers ----
 
@@ -70,9 +84,13 @@ async function fillOf($: any): Promise<number | null> {
     const tokens = context?.tokens ?? null
     const threshold = context?.breakdown?.autoCompactThreshold ?? null
     if (tokens === null || threshold === null || threshold <= 0) return null
-    // A percentage of the auto-compaction point, capped just below the
-    // trigger until the automatic trigger is built.
-    return Math.min((tokens / compactionPoint(threshold, await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'))) * 100, S.trigger - 0.001)
+    let percent: string | undefined
+    try {
+      percent = await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE')
+    } catch {
+      /* without it, the reported point is the best we have */
+    }
+    return (tokens / compactionPoint(threshold, percent)) * 100
   } catch {
     return null
   }
@@ -81,7 +99,8 @@ async function fillOf($: any): Promise<number | null> {
 async function quietOf($: any): Promise<{ idle: boolean; draftEmpty: boolean }> {
   let idle = true
   try {
-    idle = (await $.session.info()).state?.status !== 'busy'
+    // A dialog that waits for the person is not a quiet moment either.
+    idle = ((await $.session.info()).state?.status ?? 'idle') === 'idle'
   } catch {
     /* stay as before */
   }
@@ -116,20 +135,34 @@ function totalTokens(usage: any): number {
 async function run($: any, result: { state: InternalState; actions: Action[] }): Promise<void> {
   S = result.state
   for (const action of result.actions) {
-    if (action.type === 'prepare') {
+    if (action.type === 'wait') {
+      // Not awaited: what ends the wait has to get through meanwhile.
+      void quietWait($).catch(() => {
+        /* the session ended while this waited */
+      })
+    } else if (action.type === 'cancelWait') {
+      waitNo += 1
+      $.ui.status(undefined)
+    } else if (action.type === 'prepare') {
       if (request === 'asked') request = 'running'
+      if (S.origin === 'own') $.ui.status(PREPARING)
       await doPrepare($)
     } else if (action.type === 'cancelPrepare') {
+      $.ui.status(undefined)
+      // The person who asked gets a lasting line; one who did not, a brief one.
       if (request === 'running') $.ui.log('TIDEMARK: cancelled.')
+      else $.ui.toast('TIDEMARK: cancelled.')
       request = 'none'
       if (abort) abort.abort()
       abort = null
       cycleNo += 1
     } else if (action.type === 'compact') {
+      $.ui.status(undefined)
       request = 'none'
       await doCompact($)
     } else if (action.type === 'letRun') {
       // The compaction already under way continues.
+      $.ui.status(undefined)
       request = 'none'
     } else if (action.type === 'quiz') {
       if (inHook) pendingQuiz = true
@@ -143,6 +176,24 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
       await run($, step(S, { type: 'recorded', trigger: S.trigger }))
     }
   }
+}
+
+// ---- the quiet wait before an automatic start ----
+
+async function quietWait($: any): Promise<void> {
+  waitNo += 1
+  const my = waitNo
+  const end = (await $.clock.now()) + waitMs
+  while (waitNo === my) {
+    const left = end - (await $.clock.now())
+    if (left <= 0) break
+    $.ui.status(
+      'compacting in ' + Math.ceil(left / 1000) + ' s · Esc or typing cancels (context ' + Math.round(S.fill ?? 0) + '%)',
+    )
+    await $.clock.sleep(Math.min(POLL_MS, left))
+    if (waitNo === my) await feedQuiet($)
+  }
+  if (waitNo === my) await run($, step(S, { type: 'waited' }))
 }
 
 // ---- prepare ----
@@ -588,8 +639,16 @@ async function afterTurn($: any, e: any): Promise<void> {
 
 export const register: Register = (on, options: any) => {
   budgetMs = Number(options?.prepareBudgetMs) > 0 ? Number(options.prepareBudgetMs) : 90000
+  waitMs = Number(options?.quietWaitMs) > 0 ? Number(options.quietWaitMs) : 20000
   on('session.start', async ($: any, e: any, next: any) => {
-    S = initialState()
+    try {
+      autoOn = (await $.store.get('auto')) !== false
+    } catch {
+      autoOn = true
+    }
+    // With nobody at the prompt there is nobody to tell.
+    if (e.isInteractive === false) autoOn = false
+    S = fresh()
     cycle = null
     cycleNo = 0
     lastScore = null
@@ -604,7 +663,7 @@ export const register: Register = (on, options: any) => {
     await $.command.register({
       name: 'tidemark',
       description: 'Measure what the session still knows after compaction.',
-      argumentHint: '[now]',
+      argumentHint: '[now | on | off]',
     })
     return next(e)
   })
@@ -617,8 +676,25 @@ export const register: Register = (on, options: any) => {
       )
       return { text: 'TIDEMARK: preparing…' }
     }
+    if (args === 'on' || args === 'off') {
+      autoOn = args === 'on'
+      let kept = true
+      try {
+        await $.store.set('auto', autoOn)
+      } catch {
+        kept = false
+      }
+      // Not awaited: switching on can start a wait.
+      void run($, step(S, { type: 'auto', on: autoOn }))
+      return {
+        text:
+          (autoOn
+            ? 'TIDEMARK: on. It compacts by itself at a quiet moment when the context fills up.'
+            : 'TIDEMARK: off. It does nothing by itself; /tidemark now still works.') + (kept ? '' : ' Only for this session: the setting could not be saved.'),
+      }
+    }
     const fill = await fillOf($)
-    return { text: statusLine(S.phase, fill, lastScore) }
+    return { text: statusLine(S.phase, fill, lastScore, S.waiting, autoOn) }
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
@@ -632,7 +708,12 @@ export const register: Register = (on, options: any) => {
   on('prompt.submit', async ($: any, e: any, next: any) => {
     // Tell the machine before next, so a new prompt cancels preparation at
     // once.
-    if (e.agentId === undefined) await run($, step(S, { type: 'promptSubmitted' }))
+    if (e.agentId === undefined) {
+      // The machine now counts the session as busy, so the next quiet reading
+      // is news even if it looks like the last one.
+      lastQuiet = ''
+      await run($, step(S, { type: 'promptSubmitted' }))
+    }
     return next(e)
   })
 
@@ -640,6 +721,8 @@ export const register: Register = (on, options: any) => {
     // A precompute is not a compaction yet, and agents' own compactions are
     // not ours to manage.
     if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
+    // Switched off, we leave it alone, unless a cycle of ours is under way.
+    if (!autoOn && (S.phase === 'WATCH' || S.phase === 'DUE' || S.phase === 'COOL')) return next(e)
     inHook = true
     try {
       await run($, step(S, { type: 'foreignCompaction' }))
@@ -678,7 +761,7 @@ export const register: Register = (on, options: any) => {
   // between turns. So listen for the key itself, and take it only while there
   // is something of ours to cancel. Not awaited: a key waits 50 ms at most.
   on('ui.key', { component: 'Prompt', key: 'escape' }, ($: any, e: any, next: any) => {
-    if (S.phase !== 'PREPARE' || S.origin !== 'own') return next(e)
+    if (!S.waiting && (S.phase !== 'PREPARE' || S.origin !== 'own')) return next(e)
     void run($, step(S, { type: 'stopped' }))
     return {}
   })
@@ -692,7 +775,9 @@ export const register: Register = (on, options: any) => {
     if (abort) abort.abort()
     abort = null
     cycleNo += 1
-    S = initialState()
+    waitNo += 1
+    $.ui.status(undefined)
+    S = fresh()
     cycle = null
     pendingQuiz = false
     request = 'none'
@@ -711,7 +796,9 @@ export const register: Register = (on, options: any) => {
     if (abort) abort.abort()
     abort = null
     cycleNo += 1
-    S = initialState()
+    waitNo += 1
+    $.ui.status(undefined)
+    S = fresh()
     cycle = null
     pendingQuiz = false
     request = 'none'
