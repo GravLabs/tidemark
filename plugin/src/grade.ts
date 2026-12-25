@@ -2,9 +2,9 @@
 // I/O. See docs/design.md, "Grading".
 
 import { extractJson } from './probes'
-import type { Grade, Parsed, Probe, Score, Verdict } from './types'
+import { Verdict, type Grade, type Parsed, type Probe, type Score } from './types'
 
-const VERDICTS: readonly Verdict[] = ['correct', 'partial', 'wrong']
+const VERDICTS: readonly Verdict[] = [Verdict.Correct, Verdict.Partial, Verdict.Wrong]
 
 /** Trim spaces and remove surrounding quotes and backticks, repeatedly. Case is kept. */
 export function normalise(text: string): string {
@@ -33,8 +33,8 @@ export function isNotKnown(answer: string): boolean {
 }
 
 export function gradeExact(probe: Probe, answer: string): Grade {
-  if (isNotKnown(answer)) return { probe: probe.id, verdict: 'missed' }
-  const verdict = normalise(answer) === normalise(probe.expected) ? 'correct' : 'wrong'
+  if (isNotKnown(answer)) return { probe: probe.id, verdict: Verdict.Missed }
+  const verdict = normalise(answer) === normalise(probe.expected) ? Verdict.Correct : Verdict.Wrong
   return { probe: probe.id, verdict }
 }
 
@@ -95,18 +95,23 @@ export function score(grades: Grade[]): Score {
   let wrong = 0
   let missed = 0
   for (const grade of grades) {
-    if (grade.verdict === 'correct') correct++
-    else if (grade.verdict === 'partial') partial++
-    else if (grade.verdict === 'wrong') wrong++
+    if (grade.verdict === Verdict.Correct) correct++
+    else if (grade.verdict === Verdict.Partial) partial++
+    else if (grade.verdict === Verdict.Wrong) wrong++
     else missed++
   }
   const value = Math.round(((correct + partial / 2) / grades.length) * 100)
   return { score: value, correct, partial, wrong, missed }
 }
 
+/** The questions the session no longer answers fully. */
+export function lostOf(grades: Grade[] | null): Grade[] {
+  return (grades ?? []).filter((g) => g.verdict !== Verdict.Correct)
+}
+
 /** Keep only the probes graded correct before the compaction. */
 export function dropFailedBaseline(probes: Probe[], grades: Grade[]): Probe[] {
-  const correct = new Set(grades.filter((g) => g.verdict === 'correct').map((g) => g.probe))
+  const correct = new Set(grades.filter((g) => g.verdict === Verdict.Correct).map((g) => g.probe))
   return probes.filter((p) => correct.has(p.id))
 }
 

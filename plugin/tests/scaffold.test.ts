@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { State } from '../src/types'
+import { Phase, type State } from '../src/types'
 
 test('the test runner loads src/', () => {
-  const phase: State['phase'] = 'WATCH'
-  expect(phase).toBe('WATCH')
+  const phase: State['phase'] = Phase.Watch
+  expect(phase).toBe(Phase.Watch)
 })

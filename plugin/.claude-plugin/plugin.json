@@ -17,6 +17,12 @@
     "handoff"
   ],
   "userConfig": {
+    "alsoKeep": {
+      "type": "string",
+      "title": "Also keep",
+      "description": "What every compaction started by TIDEMARK should keep as well, for example: the exact SQL. Added to TIDEMARK's own instructions.",
+      "default": ""
+    },
     "prepareBudgetMs": {
       "type": "number",
       "title": "Preparation budget",

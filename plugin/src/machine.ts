@@ -3,44 +3,20 @@
 // step() never changes its input. An event that means nothing in the current
 // phase returns the same state and no actions.
 
-import type { Action, Event, State, Step } from './types'
-
-/**
- * State plus private fields:
- * - recorded: whether a `recorded` event has arrived during the current COOL
- *   stay (rule 11; it must arrive in COOL to count).
- * - auditSent: whether the audit action has been emitted during the current
- *   AUDIT stay (decision F3).
- * - dueByManual: whether manual put us in DUE, which exempts DUE from the
- *   fill-below-trigger exit (the /clear case).
- * - waiting: whether the quiet wait before an automatic start is running.
- * - auto: whether a compaction may start by itself (/tidemark off).
- * - spent: this quiet moment has had its automatic start: it ran, or the
- *   person stopped it. Only another reply opens a new one.
- * - low: the lowest fill seen since the last compaction, or null.
- * - failures: our own compactions that failed in a row; after MAX_FAILURES
- *   nothing starts by itself until one works or /tidemark on.
- * `step` still accepts and returns State.
- */
-export type InternalState = State & {
-  recorded: boolean
-  auditSent: boolean
-  dueByManual: boolean
-  waiting: boolean
-  auto: boolean
-  spent: boolean
-  low: number | null
-  failures: number
-}
+import { ActionType, EventType, Origin, Phase, TurnEnd, type Action, type Event, type State, type Step } from './types'
 
 /** Each failed try costs requests over the whole conversation. */
 const MAX_FAILURES = 2
+/** Phases in which a compaction we did not start is not a new cycle: it takes over ours, or ours is running. */
+const BUSY: ReadonlySet<Phase> = new Set([Phase.Prepare, Phase.Compact])
+/** Phases after our compaction whose cycle is not recorded yet. */
+const OPEN: ReadonlySet<Phase> = new Set([Phase.Quiz, Phase.Restore, Phase.Audit])
 /** After a compaction, how much the context must grow before another may start by itself. */
 const REGROWTH = 10
 
-export function initialState(trigger = 80): InternalState {
+export function initialState(trigger = 80): State {
   return {
-    phase: 'WATCH',
+    phase: Phase.Watch,
     trigger,
     fill: null,
     lastTurnNormal: false,
@@ -60,7 +36,7 @@ export function initialState(trigger = 80): InternalState {
 }
 
 /** Whether this quiet moment may start a compaction by itself. */
-function mayStart(s: InternalState): boolean {
+function mayStart(s: State): boolean {
   return !s.spent && s.failures < MAX_FAILURES
 }
 
@@ -69,321 +45,208 @@ function quiet(s: State): boolean {
   return s.idle && s.draftEmpty && s.lastTurnNormal
 }
 
-export function step(state: State, event: Event): Step {
-  const s: InternalState = {
-    ...(state as InternalState),
-    recorded: (state as InternalState).recorded ?? false,
-    auditSent: (state as InternalState).auditSent ?? false,
-    dueByManual: (state as InternalState).dueByManual ?? false,
-    waiting: (state as InternalState).waiting ?? false,
-    auto: (state as InternalState).auto ?? true,
-    spent: (state as InternalState).spent ?? false,
-    low: (state as InternalState).low ?? null,
-    failures: (state as InternalState).failures ?? 0,
-  }
-  const actions: Action[] = []
-  const wasDue = s.phase === 'DUE'
+/** Start preparing. */
+function prepare(s: State, actions: Action[], origin: Origin): void {
+  s.phase = Phase.Prepare
+  s.origin = origin
+  actions.push({ type: ActionType.Prepare })
+}
 
-  // Rule 1: these updates happen in every phase.
+/** The person asked: idle and an empty box are enough, also after Esc. Otherwise wait in DUE. */
+function asked(s: State, actions: Action[]): void {
+  if (s.idle && s.draftEmpty) prepare(s, actions, Origin.Own)
+  else {
+    s.phase = Phase.Due
+    s.dueByManual = true
+  }
+}
+
+/** Due: start the quiet wait, if this moment allows it. */
+function due(s: State, actions: Action[]): void {
+  s.phase = Phase.Due
+  if (quiet(s) && mayStart(s)) {
+    s.waiting = true
+    actions.push({ type: ActionType.Wait })
+  }
+}
+
+/** Close the cycle. */
+function close(s: State, actions: Action[], measured: boolean): void {
+  s.phase = Phase.Cool
+  s.recorded = false
+  actions.push({ type: ActionType.Record, measured })
+}
+
+/** Our own preparation stops; a foreign compaction runs on. */
+function cancel(s: State, actions: Action[]): void {
+  if (s.origin !== Origin.Own) return
+  s.phase = Phase.Due
+  actions.push({ type: ActionType.CancelPrepare })
+}
+
+export function step(state: State, event: Event): Step {
+  const s: State = { ...state }
+  const actions: Action[] = []
+  const wasDue = s.phase === Phase.Due
+
+  note(s, event)
+  advance(s, event, actions)
+
+  // Our own preparation uses up this quiet moment, also when it is cancelled.
+  if (s.phase === Phase.Prepare && s.origin === Origin.Own) s.spent = true
+
+  // Leaving DUE clears the manual exemption and ends a wait, before anything
+  // that starts instead.
+  if (wasDue && s.phase !== Phase.Due) {
+    s.dueByManual = false
+    if (s.waiting) actions.unshift({ type: ActionType.CancelWait })
+    s.waiting = false
+  }
+  return { state: s, actions }
+}
+
+/** What an event tells us in every phase. */
+function note(s: State, event: Event): void {
   switch (event.type) {
-    case 'turnEnded':
+    case EventType.TurnEnded:
       s.fill = event.fill
-      s.lastTurnNormal = event.reason === 'answer'
+      s.lastTurnNormal = event.reason === TurnEnd.Answer
       s.spent = false
       if (s.fill !== null) s.low = Math.min(s.low ?? s.fill, s.fill)
       break
-    case 'stopped':
+    case EventType.Stopped:
       s.lastTurnNormal = false
       break
-    case 'quiet':
+    case EventType.Quiet:
       s.idle = event.idle
       s.draftEmpty = event.draftEmpty
       break
-    case 'promptSubmitted':
+    case EventType.PromptSubmitted:
       // A reply is on its way: not idle until the next quiet event says so.
       s.idle = false
       break
-    case 'auto':
+    case EventType.Auto:
       s.auto = event.on
       if (event.on) {
         s.spent = false
         s.failures = 0
       }
       break
+    case EventType.Recorded:
+      // It always sets the trigger, but only counts toward leaving COOL when
+      // it arrives there.
+      s.trigger = event.trigger
+      if (s.phase === Phase.Cool) s.recorded = true
+      break
   }
+}
 
-  // recorded can arrive in any phase: it always sets the trigger, but only
-  // counts toward leaving COOL when it arrives in COOL.
-  if (event.type === 'recorded') {
-    s.trigger = event.trigger
-    if (s.phase === 'COOL') s.recorded = true
+/** What an event does in the phase we are in. */
+function advance(s: State, event: Event, actions: Action[]): void {
+  // A compaction we did not start. In these phases it begins a new cycle; one
+  // that was still open is closed first, and a score it already has survives.
+  if (event.type === EventType.ForeignCompaction && !BUSY.has(s.phase)) {
+    if (OPEN.has(s.phase)) actions.push({ type: ActionType.Record, measured: s.phase !== Phase.Quiz })
+    return prepare(s, actions, Origin.Foreign)
   }
 
   switch (s.phase) {
-    case 'WATCH': {
-      if (event.type === 'manual') {
-        // Rule 4: the person asked, so idle and draft empty are enough,
-        // even after Esc. Otherwise wait in DUE.
-        if (s.idle && s.draftEmpty) {
-          s.phase = 'PREPARE'
-          s.origin = 'own'
-          actions.push({ type: 'prepare' })
-        } else {
-          s.phase = 'DUE'
-          s.dueByManual = true
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'prepare' })
-        break
-      }
-      // Rule 2: due when fill is known and at or past the trigger.
-      if (s.auto && s.fill !== null && s.fill >= s.trigger) {
-        s.phase = 'DUE'
-        // Rule 3: checked after every event, including the one that made it due.
-        if (quiet(s) && mayStart(s)) {
-          s.waiting = true
-          actions.push({ type: 'wait' })
-        }
-      }
-      break
-    }
-    case 'DUE': {
-      if (event.type === 'manual') {
-        if (s.idle && s.draftEmpty) {
-          s.phase = 'PREPARE'
-          s.origin = 'own'
-          actions.push({ type: 'prepare' })
-        } else {
-          s.dueByManual = true
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'prepare' })
-        break
-      }
+    case Phase.Watch:
+      if (event.type === EventType.Manual) asked(s, actions)
+      // Checked after every event, so the one that made it due starts the wait.
+      else if (s.auto && s.fill !== null && s.fill >= s.trigger) due(s, actions)
+      return
+
+    case Phase.Due:
+      if (event.type === EventType.Manual) return asked(s, actions)
       // A known fill below the trigger means we are not due any more (/clear).
-      // Manual keeps us here until a quiet moment.
       // Neither are we when the person has switched automatic starts off.
+      // Manual keeps us here until a quiet moment.
       if (!s.dueByManual && (!s.auto || (s.fill !== null && s.fill < s.trigger))) {
-        s.phase = 'WATCH'
-        break
-      }
-      if (!quiet(s)) {
+        s.phase = Phase.Watch
+      } else if (!quiet(s)) {
         // A draft, Esc or a new prompt ends the wait. An empty box does not
         // bring it back: the person is there.
-        if (s.waiting) {
-          s.waiting = false
-          s.spent = true
-          actions.push({ type: 'cancelWait' })
-        }
-        break
+        if (!s.waiting) return
+        s.waiting = false
+        s.spent = true
+        actions.push({ type: ActionType.CancelWait })
+      } else if (s.dueByManual || (s.waiting && event.type === EventType.Waited)) {
+        // The person asked for it, or the full wait has passed in quiet.
+        prepare(s, actions, Origin.Own)
+      } else if (!s.waiting) due(s, actions)
+      return
+
+    case Phase.Prepare:
+      switch (event.type) {
+        case EventType.PromptSubmitted:
+        case EventType.Stopped:
+          return cancel(s, actions)
+        case EventType.Quiet:
+          // Never compact over a draft.
+          if (!event.idle || !event.draftEmpty) cancel(s, actions)
+          return
+        case EventType.ForeignCompaction:
+          s.origin = Origin.Foreign
+          return
+        case EventType.Prepared:
+          // A failed preparation still compacts, just unmeasured.
+          s.measured = event.ok
+          s.phase = Phase.Compact
+          actions.push({ type: s.origin === Origin.Foreign ? ActionType.LetRun : ActionType.Compact })
       }
-      // The person asked for it, or the full wait has passed in quiet.
-      if (s.dueByManual || (s.waiting && event.type === 'waited')) {
-        s.phase = 'PREPARE'
-        s.origin = 'own'
-        actions.push({ type: 'prepare' })
-      } else if (!s.waiting && mayStart(s)) {
-        s.waiting = true
-        actions.push({ type: 'wait' })
+      return
+
+    case Phase.Compact:
+      if (event.type !== EventType.Compacted) return
+      if (!event.ok) {
+        // Wait for another normal turn.
+        s.phase = Phase.Due
+        s.lastTurnNormal = false
+        if (s.origin === Origin.Own) s.failures += 1
+        if (s.origin === Origin.Own && s.auto && s.failures === MAX_FAILURES) actions.push({ type: ActionType.GiveUp })
+        return
       }
-      break
-    }
-    case 'PREPARE': {
-      if (event.type === 'promptSubmitted') {
-        // Rule 5: our own forks are cancelled; a foreign compaction runs on.
-        if (s.origin === 'own') {
-          s.phase = 'DUE'
-          actions.push({ type: 'cancelPrepare' })
-        }
-        break
-      }
-      if (event.type === 'stopped') {
-        // Decision F4: Esc cancels our own preparation like a submitted prompt.
-        if (s.origin === 'own') {
-          s.phase = 'DUE'
-          actions.push({ type: 'cancelPrepare' })
-        }
-        break
-      }
-      if (event.type === 'quiet') {
-        // A draft started during our own preparation stops us: never compact
-        // over a draft. A foreign preparation is not affected.
-        if (s.origin === 'own' && (!event.idle || !event.draftEmpty)) {
-          s.phase = 'DUE'
-          actions.push({ type: 'cancelPrepare' })
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        s.origin = 'foreign'
-        break
-      }
-      if (event.type === 'prepared') {
-        // Rule 6: a failed preparation still compacts, just unmeasured.
-        s.measured = event.ok
-        s.phase = 'COMPACT'
-        actions.push(s.origin === 'foreign' ? { type: 'letRun' } : { type: 'compact' })
-        break
-      }
-      break
-    }
-    case 'COMPACT': {
-      if (event.type === 'compacted') {
-        if (event.ok) {
-          // Rule 7: fill is unknown until the next turn reports it.
-          s.fill = null
-          s.low = null
-          s.failures = 0
-          if (s.measured) {
-            s.phase = 'QUIZ'
-            actions.push({ type: 'quiz' })
-          } else {
-            s.phase = 'COOL'
-            s.recorded = false
-            actions.push({ type: 'record', measured: false })
-          }
-        } else {
-          // Rule 8: wait for another normal turn.
-          s.phase = 'DUE'
-          s.lastTurnNormal = false
-          if (s.origin === 'own') {
-            s.failures += 1
-            if (s.failures === MAX_FAILURES && s.auto) actions.push({ type: 'giveUp' })
-          }
-        }
-      }
-      break
-    }
-    case 'QUIZ': {
-      if (event.type === 'quizGraded') {
-        if (!event.ok) {
-          s.phase = 'COOL'
-          s.recorded = false
-          actions.push({ type: 'record', measured: false })
-        } else if (event.lost === 0) {
-          s.phase = 'COOL'
-          s.recorded = false
-          actions.push({ type: 'record', measured: true })
-        } else {
-          s.phase = 'RESTORE'
-          actions.push({ type: 'restore' })
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        // Decision F1: close this cycle unmeasured and start a new one.
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'record', measured: false })
-        actions.push({ type: 'prepare' })
-        break
-      }
-      break
-    }
-    case 'RESTORE': {
-      if (event.type === 'restoreAdded') {
-        if (event.ok) {
-          s.phase = 'AUDIT'
-          s.auditSent = false
-        } else {
-          // Decision F2: a failed restore note still closes the cycle, measured.
-          s.phase = 'COOL'
-          s.recorded = false
-          actions.push({ type: 'record', measured: true })
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        // Decision F1: the graded score survives; close and start a new one.
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'record', measured: true })
-        actions.push({ type: 'prepare' })
-        break
-      }
-      break
-    }
-    case 'AUDIT': {
-      if (event.type === 'turnEnded' && event.reason === 'answer') {
-        // Rule 10, decision F3: audit at most once per AUDIT stay.
-        if (!s.auditSent) {
-          s.auditSent = true
-          actions.push({ type: 'audit' })
-        }
-        break
-      }
-      if (event.type === 'audited') {
-        s.phase = 'COOL'
-        s.recorded = false
-        actions.push({ type: 'record', measured: true })
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        // Decision F1: the graded score survives; close and start a new one.
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'record', measured: true })
-        actions.push({ type: 'prepare' })
-        break
-      }
-      break
-    }
-    case 'COOL': {
-      if (event.type === 'manual') {
-        // Once recorded has arrived, manual behaves as it does in WATCH.
-        if (s.recorded) {
-          if (s.idle && s.draftEmpty) {
-            s.phase = 'PREPARE'
-            s.origin = 'own'
-            actions.push({ type: 'prepare' })
-          } else {
-            s.phase = 'DUE'
-            s.dueByManual = true
-          }
-        }
-        break
-      }
-      if (event.type === 'foreignCompaction') {
-        s.phase = 'PREPARE'
-        s.origin = 'foreign'
-        actions.push({ type: 'prepare' })
-        break
-      }
-      // Rule 11: back to WATCH only once recorded, with a known fill below it.
-      if (s.recorded && s.fill !== null && s.fill < s.trigger) {
-        s.phase = 'WATCH'
-      } else if (s.recorded && s.auto && s.fill !== null && s.low !== null && s.fill >= s.low + REGROWTH) {
-        // Never seen below the trigger since the compaction, but well grown
-        // again. Without the growth, a context that stays large would be
-        // compacted after every reply.
-        s.phase = 'DUE'
-        if (quiet(s) && mayStart(s)) {
-          s.waiting = true
-          actions.push({ type: 'wait' })
-        }
-      }
-      break
-    }
+      // The fill is unknown until the next turn reports it.
+      s.fill = null
+      s.low = null
+      s.failures = 0
+      if (!s.measured) return close(s, actions, false)
+      s.phase = Phase.Quiz
+      actions.push({ type: ActionType.Quiz })
+      return
+
+    case Phase.Quiz:
+      if (event.type !== EventType.QuizGraded) return
+      if (!event.ok || event.lost === 0) return close(s, actions, event.ok)
+      s.phase = Phase.Restore
+      actions.push({ type: ActionType.Restore })
+      return
+
+    case Phase.Restore:
+      if (event.type !== EventType.RestoreAdded) return
+      // A failed note still closes the cycle, measured.
+      if (!event.ok) return close(s, actions, true)
+      s.phase = Phase.Audit
+      s.auditSent = false
+      return
+
+    case Phase.Audit:
+      if (event.type === EventType.Audited) return close(s, actions, true)
+      // At most one audit per stay.
+      if (event.type !== EventType.TurnEnded || event.reason !== TurnEnd.Answer || s.auditSent) return
+      s.auditSent = true
+      actions.push({ type: ActionType.Audit })
+      return
+
+    case Phase.Cool:
+      if (!s.recorded) return
+      if (event.type === EventType.Manual) return asked(s, actions)
+      if (s.fill === null) return
+      if (s.fill < s.trigger) s.phase = Phase.Watch
+      // Never seen below the trigger since the compaction, but well grown
+      // again. Without the growth, a context that stays large would be
+      // compacted after every reply.
+      else if (s.auto && s.low !== null && s.fill >= s.low + REGROWTH) due(s, actions)
   }
-
-  // Our own preparation uses up this quiet moment, also when it is cancelled.
-  if (s.phase === 'PREPARE' && s.origin === 'own') s.spent = true
-
-  // Leaving DUE clears the manual exemption and ends a wait, before anything
-  // that starts instead.
-  if (wasDue && s.phase !== 'DUE') {
-    s.dueByManual = false
-    if (s.waiting) actions.unshift({ type: 'cancelWait' })
-    s.waiting = false
-  }
-
-  return { state: s, actions }
 }

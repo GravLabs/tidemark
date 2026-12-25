@@ -2,7 +2,7 @@
 // only. Pure: no Claude Code API, no I/O. See the queue row for the field
 // list; anything not listed here is left out of every line.
 
-import type { Grade, Kind, Probe } from './types'
+import { Kind, UsageEvent, Verdict, type Grade, type Probe } from './types'
 
 /** Format version of the usage lines. */
 export const USAGE_VERSION = 1
@@ -11,7 +11,7 @@ export const PLUGIN_VERSION = '0.1.1'
 /** Usage files older than this are dropped at session start. */
 export const USAGE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000
 
-const KINDS: Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
+const KINDS = Object.values(Kind)
 
 // SHA-256, pure, because a hooks module may import only its own files.
 const K = [
@@ -26,34 +26,30 @@ const K = [
 ]
 
 function sha256(bytes: number[]): number[] {
+  // Reading outside an array cannot happen here; the 0 is for the type checker.
+  const at = (list: ArrayLike<number>, i: number): number => list[i] ?? 0
+  const turn = (x: number, by: number): number => (x >>> by) | (x << (32 - by))
   const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
-  const len = bytes.length
-  const withOne = [...bytes, 0x80]
-  while (withOne.length % 64 !== 56) withOne.push(0)
-  const bitLen = len * 8
-  for (let i = 7; i >= 0; i--) withOne.push((bitLen / 2 ** (i * 8)) & 0xff)
-  const w = new Array<number>(64)
-  for (let off = 0; off < withOne.length; off += 64) {
+  const data = [...bytes, 0x80]
+  while (data.length % 64 !== 56) data.push(0)
+  for (let i = 7; i >= 0; i--) data.push(((bytes.length * 8) / 2 ** (i * 8)) & 0xff)
+  const w = new Int32Array(64)
+  for (let off = 0; off < data.length; off += 64) {
     for (let i = 0; i < 16; i++) {
-      w[i] = (withOne[off + i * 4] << 24) | (withOne[off + i * 4 + 1] << 16) | (withOne[off + i * 4 + 2] << 8) | withOne[off + i * 4 + 3]
+      w[i] = [0, 1, 2, 3].reduce((word, b) => (word << 8) | at(data, off + i * 4 + b), 0)
     }
     for (let i = 16; i < 64; i++) {
-      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3)
-      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10)
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0
+      const [a, b] = [at(w, i - 15), at(w, i - 2)]
+      w[i] = at(w, i - 16) + (turn(a, 7) ^ turn(a, 18) ^ (a >>> 3)) + at(w, i - 7) + (turn(b, 17) ^ turn(b, 19) ^ (b >>> 10))
     }
-    let [a, b, c, d, e, f, g, hh] = h
+    const v = [...h]
     for (let i = 0; i < 64; i++) {
-      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))
-      const ch = (e & f) ^ (~e & g)
-      const t1 = (hh + S1 + ch + K[i] + w[i]) | 0
-      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))
-      const maj = (a & b) ^ (a & c) ^ (b & c)
-      const t2 = (S0 + maj) | 0
-      hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0
+      const [a, b, c, d, e, f, g, last] = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => at(v, n)) as [number, number, number, number, number, number, number, number]
+      const one = (last + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + ((e & f) ^ (~e & g)) + at(K, i) + at(w, i)) | 0
+      const two = ((turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0
+      v.splice(0, 8, (one + two) | 0, a, b, c, (d + one) | 0, e, f, g)
     }
-    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0
-    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0
+    v.forEach((x, n) => { h[n] = (at(h, n) + x) | 0 })
   }
   return h
 }
@@ -66,16 +62,16 @@ export function hash12(s: string): string {
 }
 
 /** The extra fields each event may carry, in order. Everything else is dropped. */
-const EXTRA_FIELDS: Record<string, readonly string[]> = {
-  session_start: ['auto', 'compactionPoint', 'percentSet'],
-  wait_start: ['fill'],
-  wait_end: ['seconds', 'why'],
-  prepare_end: ['startedBy', 'fill', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
-  compact_end: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
-  quiz_end: ['ok', 'score', 'correct', 'partial', 'wrong', 'missed', 'byKind', 'late', 'ms'],
-  restore_end: ['ok', 'putBack', 'unchecked'],
-  audit_end: ['passed', 'stillMissing'],
-  tokens: ['input', 'cached', 'cacheWrite', 'output'],
+const EXTRA_FIELDS: Record<UsageEvent, readonly string[]> = {
+  [UsageEvent.SessionStart]: ['auto', 'compactionPoint', 'percentSet'],
+  [UsageEvent.WaitStart]: ['fill'],
+  [UsageEvent.WaitEnd]: ['seconds', 'why'],
+  [UsageEvent.PrepareEnd]: ['startedBy', 'fill', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
+  [UsageEvent.CompactEnd]: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
+  [UsageEvent.QuizEnd]: ['ok', 'score', Verdict.Correct, Verdict.Partial, Verdict.Wrong, Verdict.Missed, 'byKind', 'late', 'ms'],
+  [UsageEvent.RestoreEnd]: ['ok', 'putBack', 'unchecked'],
+  [UsageEvent.AuditEnd]: ['passed', 'stillMissing'],
+  [UsageEvent.Tokens]: ['input', 'cached', 'cacheWrite', 'output'],
 }
 
 export type UsageBase = {
@@ -88,7 +84,7 @@ export type UsageBase = {
 }
 
 /** One usage.jsonl line: the fixed base fields, then the event's allowed extras. */
-export function usageLine(base: UsageBase, event: string, extra: Record<string, unknown> = {}): string {
+export function usageLine(base: UsageBase, event: UsageEvent, extra: Record<string, unknown> = {}): string {
   const line: Record<string, unknown> = {
     v: USAGE_VERSION,
     at: base.at,
@@ -99,19 +95,20 @@ export function usageLine(base: UsageBase, event: string, extra: Record<string, 
     model: base.model,
     event,
   }
-  for (const field of EXTRA_FIELDS[event] ?? []) {
+  for (const field of EXTRA_FIELDS[event]) {
     if (field in extra) line[field] = extra[field]
   }
   return JSON.stringify(line)
 }
 
 /** correct/partial/wrong/missed for every kind, from the grades and their probes. */
-export function kindCounts(grades: Grade[], probes: Probe[]): Record<string, Record<string, number>> {
-  const out: Record<string, Record<string, number>> = {}
-  for (const kind of KINDS) out[kind] = { correct: 0, partial: 0, wrong: 0, missed: 0 }
+export function kindCounts(grades: Grade[], probes: Probe[]): Record<Kind, Record<Verdict, number>> {
+  const none = (): Record<Verdict, number> => ({ [Verdict.Correct]: 0, [Verdict.Partial]: 0, [Verdict.Wrong]: 0, [Verdict.Missed]: 0 })
+  const out = Object.fromEntries(KINDS.map((k) => [k, none()])) as Record<Kind, Record<Verdict, number>>
+  const kindOf = new Map(probes.map((p) => [p.id, p.kind]))
   for (const g of grades) {
-    const probe = probes.find((p) => p.id === g.probe)
-    if (probe && out[probe.kind]) out[probe.kind][g.verdict] += 1
+    const kind = kindOf.get(g.probe)
+    if (kind !== undefined) out[kind][g.verdict] += 1
   }
   return out
 }
@@ -131,4 +128,26 @@ export function staleFiles(names: string[], mtime: (name: string) => number | nu
     const m = mtime(name)
     return m !== null && now - m > USAGE_MAX_AGE_MS
   })
+}
+
+/** The one file a session writes. */
+export function usagePath(dataDir: string, sid: string): string {
+  return dataDir + '/usage/' + hash12(sid) + '.jsonl'
+}
+
+/** Two lines about a usage file, for /tidemark usage. */
+export function usageSummary(text: string): string {
+  const lines = text.split('\n').flatMap((line): Record<string, unknown>[] => {
+    try {
+      return [JSON.parse(line)]
+    } catch {
+      return []
+    }
+  })
+  const cycles = lines.filter((l) => l.event === UsageEvent.PrepareEnd).length
+  const score = lines.filter((l) => l.event === UsageEvent.QuizEnd && typeof l.score === 'number').at(-1)?.score
+  return (
+    cycles + (cycles === 1 ? ' cycle' : ' cycles') + ' recorded this session.\n' +
+    (score === undefined ? 'no measured compaction yet' : 'last score ' + score + ' of 100') + '. Last event: ' + (lines.at(-1)?.event ?? 'nothing recorded') + '.'
+  )
 }

@@ -9,7 +9,7 @@ import {
   quizPrompt,
   validateProbes,
 } from '../src/probes'
-import type { Probe, RestoreMap } from '../src/types'
+import { GradeBy, Kind, type Probe, type RestoreMap } from '../src/types'
 
 function probe(id: string, kind: Probe['kind'], grade: Probe['grade'], question: string, expected: string): Probe {
   return { id, entry: 'e1', kind, grade, question, expected }
@@ -17,19 +17,19 @@ function probe(id: string, kind: Probe['kind'], grade: Probe['grade'], question:
 
 function mapWith(probes: Probe[]): RestoreMap {
   return {
-    entries: [{ id: 'e1', kind: 'goal', text: 'ship the plugin' }],
+    entries: [{ id: 'e1', kind: Kind.Goal, text: 'ship the plugin' }],
     probes,
   }
 }
 
 const GOOD_JSON = JSON.stringify({
   entries: [
-    { id: 'e1', kind: 'goal', text: 'ship the plugin', pointer: 'docs/design.md:1-5' },
-    { id: 'e2', kind: 'ruled_out', text: 'Redis for the queue' },
+    { id: 'e1', kind: Kind.Goal, text: 'ship the plugin', pointer: 'docs/design.md:1-5' },
+    { id: 'e2', kind: Kind.RuledOut, text: 'Redis for the queue' },
   ],
   probes: [
-    { id: 'p1', entry: 'e1', kind: 'goal', grade: 'model', question: 'What are we building?', expected: 'ship the plugin' },
-    { id: 'p2', entry: 'e2', kind: 'ruled_out', grade: 'exact', question: 'Which backend was rejected?', expected: 'docs/design.md:40-62' },
+    { id: 'p1', entry: 'e1', kind: Kind.Goal, grade: GradeBy.Model, question: 'What are we building?', expected: 'ship the plugin' },
+    { id: 'p2', entry: 'e2', kind: Kind.RuledOut, grade: GradeBy.Exact, question: 'Which backend was rejected?', expected: 'docs/design.md:40-62' },
   ],
 })
 
@@ -41,7 +41,7 @@ test('parseMap accepts bare JSON', () => {
   if (r.ok) {
     expect(r.value.entries).toHaveLength(2)
     expect(r.value.probes).toHaveLength(2)
-    expect(r.value.entries[1].pointer).toBe(undefined)
+    expect(r.value.entries[1]!.pointer).toBe(undefined)
   }
 })
 
@@ -56,7 +56,7 @@ test('parseMap accepts JSON inside surrounding prose', () => {
 })
 
 test('parseAnswers fails on two answers to one id and on an unknown id (point 2)', () => {
-  const probes = [probe('p1', 'e'), probe('p2', 'e')]
+  const probes = [probe('p1', Kind.Decision, GradeBy.Model, 'q', 'e'), probe('p2', Kind.Decision, GradeBy.Model, 'q', 'e')]
   const r = parseAnswers('{"answers": [{"id": "p1", "answer": "a"}, {"id": "p1", "answer": "b"}]}', probes)
   expect(r.ok).toBe(false)
   if (!r.ok) expect(r.error).toContain('p1')
@@ -136,8 +136,8 @@ test('parseMap rejects a probe naming a missing entry, naming both', () => {
 
 test('validateProbes keeps good probes', () => {
   const map = mapWith([
-    probe('p1', 'goal', 'model', 'What are we building?', 'ship the plugin'),
-    probe('p2', 'next_step', 'model', 'What is next?', 'write the tests'),
+    probe('p1', Kind.Goal, GradeBy.Model, 'What are we building?', 'ship the plugin'),
+    probe('p2', Kind.NextStep, GradeBy.Model, 'What is next?', 'write the tests'),
   ])
   const r = validateProbes(map, 'we are shipping the plugin; next, write the tests')
   expect(r.kept).toHaveLength(2)
@@ -145,7 +145,7 @@ test('validateProbes keeps good probes', () => {
 })
 
 test('drops an exact probe whose expected text is not in the conversation', () => {
-  const map = mapWith([probe('p1', 'reference', 'exact', 'Where is the design?', 'docs/missing.md:1-2')])
+  const map = mapWith([probe('p1', Kind.Reference, GradeBy.Exact, 'Where is the design?', 'docs/missing.md:1-2')])
   const r = validateProbes(map, 'the design lives in docs/design.md')
   expect(r.kept).toEqual([])
   expect(r.dropped).toEqual([{ id: 'p1', reason: 'expected text not found in the conversation' }])
@@ -153,9 +153,9 @@ test('drops an exact probe whose expected text is not in the conversation', () =
 
 test('drops a probe whose question contains an exact probe\'s expected text, its own included', () => {
   const map = mapWith([
-    probe('p1', 'reference', 'exact', 'Which file holds the design?', 'docs/design.md'),
-    probe('p2', 'goal', 'model', 'Which file holds docs/design.md and what are we doing?', 'ship the plugin'),
-    probe('p3', 'decision', 'model', 'Did we pick docs/design.md as the design home?', 'yes'),
+    probe('p1', Kind.Reference, GradeBy.Exact, 'Which file holds the design?', 'docs/design.md'),
+    probe('p2', Kind.Goal, GradeBy.Model, 'Which file holds docs/design.md and what are we doing?', 'ship the plugin'),
+    probe('p3', Kind.Decision, GradeBy.Model, 'Did we pick docs/design.md as the design home?', 'yes'),
   ])
   const r = validateProbes(map, 'docs/design.md holds the design; we ship the plugin')
   expect(r.kept.map((p) => p.id)).toEqual(['p1'])
@@ -165,8 +165,8 @@ test('drops a probe whose question contains an exact probe\'s expected text, its
 
 test('drops a model probe whose question contains another model probe\'s expected text', () => {
   const map = mapWith([
-    probe('p1', 'goal', 'model', 'What are we building?', 'ship the plugin by Friday'),
-    probe('p2', 'next_step', 'model', 'Do we ship the plugin by Friday, and what is next?', 'write the tests'),
+    probe('p1', Kind.Goal, GradeBy.Model, 'What are we building?', 'ship the plugin by Friday'),
+    probe('p2', Kind.NextStep, GradeBy.Model, 'Do we ship the plugin by Friday, and what is next?', 'write the tests'),
   ])
   const r = validateProbes(map, 'ship the plugin by Friday; next, write the tests')
   expect(r.kept.map((p) => p.id)).toEqual(['p1'])
@@ -174,7 +174,7 @@ test('drops a model probe whose question contains another model probe\'s expecte
 })
 
 test('drops a model probe whose question contains its own expected text', () => {
-  const map = mapWith([probe('p1', 'goal', 'model', 'Will we ship the plugin by Friday?', 'ship the plugin by Friday')])
+  const map = mapWith([probe('p1', Kind.Goal, GradeBy.Model, 'Will we ship the plugin by Friday?', 'ship the plugin by Friday')])
   const r = validateProbes(map, 'ship the plugin by Friday')
   expect(r.kept).toEqual([])
   expect(r.dropped).toEqual([{ id: 'p1', reason: 'question gives away an answer' }])
@@ -182,8 +182,8 @@ test('drops a model probe whose question contains its own expected text', () => 
 
 test('drops empty questions and empty expected answers', () => {
   const map = mapWith([
-    probe('p1', 'goal', 'model', '   ', 'answer'),
-    probe('p2', 'next_step', 'model', 'What is next?', '  '),
+    probe('p1', Kind.Goal, GradeBy.Model, '   ', 'answer'),
+    probe('p2', Kind.NextStep, GradeBy.Model, 'What is next?', '  '),
   ])
   const r = validateProbes(map, 'anything')
   expect(r.kept).toEqual([])
@@ -196,25 +196,25 @@ test('drops empty questions and empty expected answers', () => {
 test('keeps at most 12 and never cuts goal or next_step to make room', () => {
   const probes: Probe[] = []
   for (let i = 1; i <= 13; i++) {
-    probes.push(probe('p' + i, 'decision', 'model', 'Question ' + i + '?', 'answer ' + i))
+    probes.push(probe('p' + i, Kind.Decision, GradeBy.Model, 'Question ' + i + '?', 'answer ' + i))
   }
   // goal sits at position 13, past the cap.
-  probes[12] = probe('p13', 'goal', 'model', 'What are we building?', 'ship the plugin')
+  probes[12] = probe('p13', Kind.Goal, GradeBy.Model, 'What are we building?', 'ship the plugin')
   const r = validateProbes(mapWith(probes), 'x')
   expect(r.kept).toHaveLength(12)
-  expect(r.kept.some((p) => p.kind === 'goal')).toBe(true)
+  expect(r.kept.some((p) => p.kind === Kind.Goal)).toBe(true)
   expect(r.dropped).toEqual([{ id: 'p12', reason: 'over the 12-probe cap' }])
 })
 
 test('a required probe past the cap replaces the last optional one, not an earlier one', () => {
   const probes: Probe[] = []
   for (let i = 1; i <= 12; i++) {
-    probes.push(probe('p' + i, 'decision', 'model', 'Question ' + i + '?', 'answer ' + i))
+    probes.push(probe('p' + i, Kind.Decision, GradeBy.Model, 'Question ' + i + '?', 'answer ' + i))
   }
-  probes.push(probe('p13', 'next_step', 'model', 'What is next?', 'write the tests'))
+  probes.push(probe('p13', Kind.NextStep, GradeBy.Model, 'What is next?', 'write the tests'))
   const r = validateProbes(mapWith(probes), 'x')
   expect(r.kept).toHaveLength(12)
-  expect(r.kept[11].id).toBe('p13')
+  expect(r.kept[11]!.id).toBe('p13')
   expect(r.dropped).toEqual([{ id: 'p12', reason: 'over the 12-probe cap' }])
 })
 
@@ -223,18 +223,18 @@ test('a required probe past the cap replaces the last optional one, not an earli
 test('hasRequired needs at least 4 probes including goal and next_step', () => {
   expect(hasRequired([])).toBe(false)
   const three = [
-    probe('p1', 'goal', 'model', 'q', 'e'),
-    probe('p2', 'next_step', 'model', 'q', 'e'),
-    probe('p3', 'decision', 'model', 'q', 'e'),
+    probe('p1', Kind.Goal, GradeBy.Model, 'q', 'e'),
+    probe('p2', Kind.NextStep, GradeBy.Model, 'q', 'e'),
+    probe('p3', Kind.Decision, GradeBy.Model, 'q', 'e'),
   ]
   expect(hasRequired(three)).toBe(false)
-  const four = [...three, probe('p4', 'reference', 'exact', 'q', 'e')]
+  const four = [...three, probe('p4', Kind.Reference, GradeBy.Exact, 'q', 'e')]
   expect(hasRequired(four)).toBe(true)
   const noGoal = [
-    probe('p1', 'next_step', 'model', 'q', 'e'),
-    probe('p2', 'decision', 'model', 'q', 'e'),
-    probe('p3', 'reference', 'exact', 'q', 'e'),
-    probe('p4', 'ruled_out', 'model', 'q', 'e'),
+    probe('p1', Kind.NextStep, GradeBy.Model, 'q', 'e'),
+    probe('p2', Kind.Decision, GradeBy.Model, 'q', 'e'),
+    probe('p3', Kind.Reference, GradeBy.Exact, 'q', 'e'),
+    probe('p4', Kind.RuledOut, GradeBy.Model, 'q', 'e'),
   ]
   expect(hasRequired(noGoal)).toBe(false)
 })
@@ -242,14 +242,14 @@ test('hasRequired needs at least 4 probes including goal and next_step', () => {
 // ---- parseAnswers ----
 
 test('parseAnswers reads answers and fills gaps with not known', () => {
-  const probes = [probe('p1', 'goal', 'model', 'q1', 'e1'), probe('p2', 'goal', 'model', 'q2', 'e2')]
+  const probes = [probe('p1', Kind.Goal, GradeBy.Model, 'q1', 'e1'), probe('p2', Kind.Goal, GradeBy.Model, 'q2', 'e2')]
   const r = parseAnswers('{"answers": [{"id": "p1", "answer": "ship it"}]}', probes)
   expect(r.ok).toBe(true)
   if (r.ok) expect(r.value).toEqual({ p1: 'ship it', p2: 'not known' })
 })
 
 test('parseAnswers tolerates fences and prose, and names an unknown id', () => {
-  const probes = [probe('p1', 'goal', 'model', 'q1', 'e1')]
+  const probes = [probe('p1', Kind.Goal, GradeBy.Model, 'q1', 'e1')]
   const r = parseAnswers('Sure:\n```json\n{"answers": [{"id": "p1", "answer": "a"}]}\n```', probes)
   expect(r.ok).toBe(true)
   if (r.ok) expect(r.value).toEqual({ p1: 'a' })
@@ -259,7 +259,7 @@ test('parseAnswers tolerates fences and prose, and names an unknown id', () => {
 })
 
 test('parseAnswers handles prototype-colliding probe ids (review F1)', () => {
-  const probes = [probe('toString', 'e'), probe('__proto__', 'e')]
+  const probes = [probe('toString', Kind.Decision, GradeBy.Model, 'q', 'e'), probe('__proto__', Kind.Decision, GradeBy.Model, 'q', 'e')]
   const r = parseAnswers('{"answers": []}', probes)
   expect(r.ok).toBe(true)
   if (r.ok) {
@@ -274,7 +274,7 @@ test('parseAnswers handles prototype-colliding probe ids (review F1)', () => {
 })
 
 test('parseAnswers rejects wrong shapes', () => {
-  const probes = [probe('p1', 'goal', 'model', 'q1', 'e1')]
+  const probes = [probe('p1', Kind.Goal, GradeBy.Model, 'q1', 'e1')]
   expect(parseAnswers('no json here', probes).ok).toBe(false)
   expect(parseAnswers('{"answers": 3}', probes).ok).toBe(false)
   expect(parseAnswers('{"answers": [5]}', probes).ok).toBe(false)
@@ -284,7 +284,7 @@ test('parseAnswers rejects wrong shapes', () => {
 // ---- prompts ----
 
 test('the audit asks exactly like the quiz: one prompt, no audit branch', () => {
-  const probes = [probe('p1', 'goal', 'model', 'What is the goal?', 'ship the plugin')]
+  const probes = [probe('p1', Kind.Goal, GradeBy.Model, 'What is the goal?', 'ship the plugin')]
   const p = quizPrompt(probes)
   expect(p.startsWith('Answer each probe below about this conversation')).toBe(true)
   expect(p).not.toContain('Audit the restore note')
@@ -293,8 +293,8 @@ test('the audit asks exactly like the quiz: one prompt, no audit branch', () => 
 test('mapPrompt says what it must say', () => {
   const p = mapPrompt()
   expect(p).toContain('JSON only')
-  expect(p).toContain('goal')
-  expect(p).toContain('next_step')
+  expect(p).toContain(Kind.Goal)
+  expect(p).toContain(Kind.NextStep)
   expect(p).toContain('exact')
   expect(p).toContain('word for word')
   expect(p).toContain('CLAUDE.md')
@@ -304,8 +304,8 @@ test('mapPrompt says what it must say', () => {
 
 test('quizPrompt asks exact probes for the bare value only (point 1)', () => {
   const probes = [
-    probe('p1', 'goal', 'model', 'What are we building?', 'ship it'),
-    probe('p2', 'reference', 'exact', 'Which file holds the design?', 'docs/design.md'),
+    probe('p1', Kind.Goal, GradeBy.Model, 'What are we building?', 'ship it'),
+    probe('p2', Kind.Reference, GradeBy.Exact, 'Which file holds the design?', 'docs/design.md'),
   ]
   const q = quizPrompt(probes)
   expect(q).toContain('- p1: What are we building?\n')
@@ -338,9 +338,9 @@ test('mapPrompt says exact is for bare values without line numbers (point 2)', (
 
 test('validateProbes drops exact probes ending in a line reference (point 3)', () => {
   const map = mapWith([
-    probe('p1', 'reference', 'exact', 'Where is the design?', 'docs/design.md:84'),
-    probe('p2', 'reference', 'exact', 'Where is the queue doc?', 'docs/queue.md:40-62'),
-    probe('p3', 'reference', 'exact', 'Where is the design?', 'docs/design.md'),
+    probe('p1', Kind.Reference, GradeBy.Exact, 'Where is the design?', 'docs/design.md:84'),
+    probe('p2', Kind.Reference, GradeBy.Exact, 'Where is the queue doc?', 'docs/queue.md:40-62'),
+    probe('p3', Kind.Reference, GradeBy.Exact, 'Where is the design?', 'docs/design.md'),
   ])
   const r = validateProbes(map, 'docs/design.md:84 docs/queue.md:40-62 docs/design.md')
   expect(r.kept.map((p) => p.id)).toEqual(['p3'])
@@ -362,8 +362,8 @@ test('mapPrompt asks for the current value of changed decisions (point 5)', () =
 
 test('quizPrompt carries ids and questions but never expected answers', () => {
   const probes = [
-    probe('p1', 'goal', 'model', 'What are we building?', 'SECRET-GOAL-TEXT'),
-    probe('p2', 'reference', 'exact', 'Which file holds the design?', 'SECRET-POINTER'),
+    probe('p1', Kind.Goal, GradeBy.Model, 'What are we building?', 'SECRET-GOAL-TEXT'),
+    probe('p2', Kind.Reference, GradeBy.Exact, 'Which file holds the design?', 'SECRET-POINTER'),
   ]
   const q = quizPrompt(probes)
   expect(q).toContain('p1')
@@ -382,7 +382,7 @@ test('a brace inside a JSON string does not end the object early', () => {
 for (const total of [8, 9, 10, 12, 13, 15]) {
   test('the cap keeps every question once, with goal and next_step last of ' + total, () => {
     const probes = Array.from({ length: total }, (_, i) =>
-      probe('p' + (i + 1), i === total - 2 ? 'goal' : i === total - 1 ? 'next_step' : 'decision', 'model', 'Question ' + i + '?', 'answer <' + i + '>'),
+      probe('p' + (i + 1), i === total - 2 ? Kind.Goal : i === total - 1 ? Kind.NextStep : Kind.Decision, GradeBy.Model, 'Question ' + i + '?', 'answer <' + i + '>'),
     )
     const r = validateProbes(mapWith(probes), '')
     const ids = r.kept.map((p) => p.id)
@@ -409,7 +409,7 @@ test('JSON in a fence is still found', () => {
 
 test('an exact answer with a backslash or quotes is found in the conversation', () => {
   const path = 'C:\\Users\\a "b"\\x.toml'
-  const map = { entries: [{ id: 'e1', kind: 'reference' as const, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind: 'reference' as const, grade: 'exact' as const, question: 'Which file?', expected: path }] }
+  const map = { entries: [{ id: 'e1', kind: Kind.Reference as const, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind: Kind.Reference as const, grade: GradeBy.Exact as const, question: 'Which file?', expected: path }] }
   expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see ' + path }])).kept.length).toBe(1)
   expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see something else' }])).kept.length).toBe(0)
 })
