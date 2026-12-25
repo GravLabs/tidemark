@@ -69,7 +69,7 @@ const EXTRA_FIELDS: Record<UsageEvent, readonly string[]> = {
   [UsageEvent.PrepareEnd]: ['startedBy', 'fill', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
   [UsageEvent.CompactEnd]: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
   [UsageEvent.QuizEnd]: ['ok', 'score', Verdict.Correct, Verdict.Partial, Verdict.Wrong, Verdict.Missed, 'byKind', 'late', 'ms'],
-  [UsageEvent.RestoreEnd]: ['ok', 'putBack', 'unchecked'],
+  [UsageEvent.RestoreEnd]: ['ok', 'putBack', 'unchecked', 'findings'],
   [UsageEvent.AuditEnd]: ['passed', 'stillMissing'],
   [UsageEvent.Tokens]: ['input', 'cached', 'cacheWrite', 'output'],
 }

@@ -147,8 +147,6 @@ export enum Kind {
   NextStep = 'next_step',
   Reference = 'reference',
   OpenQuestion = 'open_question',
-  /** Something small that came up along the way and nobody acted on. A summary drops these first. */
-  Finding = 'finding',
 }
 
 /** Exact: the bare value has to match. Model: a separate request judges the meaning. */
@@ -169,7 +167,12 @@ export type Probe = {
   expected: string
 }
 
-export type RestoreMap = { entries: Entry[]; probes: Probe[] }
+export type RestoreMap = {
+  entries: Entry[]
+  probes: Probe[]
+  /** Small things that came up along the way and nobody acted on; see src/findings.ts. */
+  findings?: string[]
+}
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 

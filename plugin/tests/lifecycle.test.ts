@@ -25,7 +25,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: Verdict.Correct }]
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; tooEarly: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], instructions: [] as (string | undefined)[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], instructions: [] as (string | undefined)[], summary: 'a summary', files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -107,7 +107,7 @@ function engine(on: any) {
     x.instructions.push(e.instructions)
     if (x.failCompact) throw new Error('a turn is running')
     x.isSmall = true
-    return { messages: [{ role: 'user', text: 'a summary', toolUses: [] }], tokensBefore: 1000, tokensAfter: 100 }
+    return { messages: [{ role: 'user', text: x.summary, toolUses: [] }], tokensBefore: 1000, tokensAfter: 100 }
   })
   on('model.fork', (_: any, e: any) => new Promise((resolve, reject) => {
     const usage = (n: number) => ({ input_tokens: n, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
@@ -1106,19 +1106,40 @@ test('a typed /compact before the first reply still runs', async ($: any, on: an
   expect(x.compactions).toBe(1)
 })
 
-test('when a sampled finding is lost, every finding goes back, asked about or not', async ($: any, on: any) => {
+const FINDINGS = ['layer.js has a hard-coded timeout of 3814 ms', 'client.py gives up after 26 tries']
+
+test('small findings the summary left out go back, although every question was answered', async ($: any, on: any) => {
   const x = await start($, on)
-  const map = JSON.parse(MAP)
-  for (let i = 1; i <= 30; i++) map.entries.push({ id: 'f' + i, kind: Kind.Finding, text: 'finding number ' + i + ' in file.py' })
-  map.probes.push({ id: 'p5', entry: 'f7', kind: Kind.Finding, grade: GradeBy.Exact, question: 'Which finding?', expected: 'value-1' })
-  const all = [...PROBES.map((p) => ({ id: p.id, answer: p.expected })), { id: 'p5', answer: 'value-1' }]
+  x.summary = 'It mentions that client.py gives up after 26 tries.'
   await now($)
   await until(() => x.forks.length === 1, 'the map request')
-  x.forks[0]!.answer(JSON.stringify(map))
+  x.forks[0]!.answer(JSON.stringify({ ...JSON.parse(MAP), findings: FINDINGS }))
   await until(() => x.forks.length === 2, 'the baseline quiz')
-  x.forks[1]!.answer(JSON.stringify({ answers: all }))
+  x.forks[1]!.answer(answers())
   await until(() => x.forks.length === 3, 'the quiz')
-  x.forks[2]!.answer(JSON.stringify({ answers: all.map((a) => (a.id === 'p5' ? { ...a, answer: 'not known' } : a)) }))
+  x.forks[2]!.answer(answers())
   await until(() => x.notes.length === 1, 'the note')
-  for (let i = 1; i <= 30; i++) expect(x.notes[0]).toContain('finding number ' + i + ' in')
+  await tick(100)
+  expect(x.notes[0]).toContain('3814')
+  expect(x.notes[0]!.includes('26 tries')).toBe(false)
+  expect(x.logs).toEqual(['kept 100 of 100. Put back 1 small finding.'])
+  // Nothing that was asked about is lost, so the audit asks nothing.
+  await turn($)
+  await tick(200)
+  expect(x.forks.length).toBe(3)
+  expect([...x.files].find(([path]) => path.endsWith('receipt.json'))?.[1]).toContain('RESTORED')
+})
+
+test('findings and lost items share one note, and the line names both', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.answer(JSON.stringify({ ...JSON.parse(MAP), findings: FINDINGS }))
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1]!.answer(answers())
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2]!.answer(answers(['p3']))
+  await until(() => x.logs.length === 1, 'the result line')
+  expect(x.notes.length).toBe(1)
+  expect(x.logs).toEqual(['kept 75 of 100. Put back 1 item and 2 small findings.'])
 })

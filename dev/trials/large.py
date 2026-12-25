@@ -75,8 +75,12 @@ def play(engine, size, seed, arm, commit):
         r = session.trial('1', dict(hidden=hidden, maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
         out.update(calls=[{k: v for k, v in c.items() if k != 'text'} for c in r.get('calls', [])], model=r.get('model'), compact=r.get('compact'), measured=r.get('measured'),
                    note=r.get('note'), own=(r.get('after1') or {}).get('score'), problems=r.get('badReplies', []) + r.get('mapProblems', []))
+        if not r.get('measured') and not ARMS[arm].get('bare'):
+            # Why there is no map: worth seeing in full.
+            out['replies'] = [c['text'] for c in r.get('calls', []) if c['tag'] == 'map']
+            out['dropped'] = r.get('dropped')
         if r.get('map'):
-            out['map'] = dict(entries=Counter(e['kind'] for e in r['map']['entries']), asked=Counter(p['kind'] for p in r['map']['probes']), kept=len(r.get('kept') or []), dropped=[d['reason'] for d in r.get('dropped', [])])
+            out['map'] = dict(entries=Counter(e['kind'] for e in r['map']['entries']), asked=Counter(p['kind'] for p in r['map']['probes']), kept=len(r.get('kept') or []), dropped=[d['reason'] for d in r.get('dropped', [])], findings=r.get('findings'))
         if r.get('error'):
             raise RuntimeError(r['error'])
         quizzes = {'before': r['hiddenBefore'], 'after': r['hiddenAfter1']}

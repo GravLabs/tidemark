@@ -3,8 +3,8 @@
 
 import { Status, Verdict, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
 
-/** Most unasked items in the note: the map prompt asks for 40 findings at most. */
-const UNCHECKED_MAX = 40
+/** Most unasked items in the note: the map prompt asks for 12 in all. */
+const UNCHECKED_MAX = 12
 /** Longest text of one item in the note. */
 const ITEM_MAX = 600
 
@@ -22,7 +22,7 @@ export function plain(text: string, max = ITEM_MAX): string {
  * One note holding only the entries behind probes that were missed, wrong or
  * partial, with corrections for wrong ones, plus the path of the full map.
  */
-export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unchecked: Entry[] = []): string {
+export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unchecked: Entry[] = [], findings: string[] = []): string {
   const lost = grades.filter((g) => g.verdict !== Verdict.Correct)
   const byEntry = new Map(map.entries.map((e) => [e.id, e]))
   // The note arrives as the person's message, but its text was written by the
@@ -50,6 +50,7 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
       lines.push(line)
     }
   }
+  if (findings.length > 0) lines.push('Small findings along the way that the summary left out:', ...findings.map((f) => '- ' + plain(f)))
   if (mapPath) lines.push('Full map: ' + mapPath)
   return lines.join('\n')
 }
@@ -65,11 +66,11 @@ export function uncheckedEntries(map: RestoreMap, kept: Probe[], doubtful: Reado
 }
 
 /** The one short line shown to the person at the end. */
-export function finalLine(score: Score | null, restored: number): string {
+export function finalLine(score: Score | null, restored: number, findings = 0): string {
   if (!score || score.score === null) return 'this compaction was not measured.'
-  const kept = 'kept ' + score.score + ' of 100'
-  if (restored > 0) return kept + '. Put back ' + restored + (restored === 1 ? ' item.' : ' items.')
-  return kept + '.'
+  const count = (n: number, what: string): string[] => (n === 0 ? [] : [n + ' ' + what + (n === 1 ? '' : 's')])
+  const back = [...count(restored, 'item'), ...count(findings, 'small finding')].join(' and ')
+  return 'kept ' + score.score + ' of 100.' + (back === '' ? '' : ' Put back ' + back + '.')
 }
 
 /** The one line shown when the restore note could not be added. */

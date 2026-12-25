@@ -22,8 +22,9 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
 3. **An automatic compaction is never skipped.** Skipping near the hard limit left the test session stuck on "Context limit
    reached". The hook makes the map and then lets the compaction run.
 4. **One question for every important map entry, up to 12.** What is not asked about cannot be found missing. Small findings
-   along the way are too many for that: the map lists up to 40, and three of the questions sample them. When the sample or
-   anything else was lost, all of them go into the note.
+   along the way are too many for that, and a summary drops them first. So the map lists up to 40 of them without a
+   question, and `src/findings.ts` looks each one up in the new summary: its numbers and file names, and most of its words,
+   have to be on one line. What is not there goes into the note. No model judges this, and it does not change the score.
 5. **The person can add to the compaction instructions, not replace them.** A wish behind `/tidemark now` counts once, the
    setting "Also keep" every time. Replacing ours could make every summary worse without anyone noticing. The map holds only
    short items, so large things, such as exact SQL, can only survive in the summary.
@@ -72,6 +73,7 @@ hooks/register.ts            event wiring only
 src/types.ts                 shared types
 src/machine.ts               states and transitions, no API calls
 src/probes.ts                prompts, parsing, validation
+src/findings.ts              small findings, and which of them the summary left out
 src/grade.ts                 exact match, grader prompt, score
 src/restore.ts               gap note and receipt
 src/store.ts                 records, and which old ones to delete
@@ -120,9 +122,8 @@ The map is a list of short entries that point to sources rather than copying the
 }
 ```
 
-- Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`,
-  `finding` (something small that nobody acted on).
-- One probe for every important entry, up to 12, three of them for findings when there are any. What is not asked about
+- Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`.
+- One probe for every important entry, up to 12. What is not asked about
   cannot be found missing, so it is never put back. `goal` and `next_step` are required. The others are used when the
   conversation has them.
 - `reference` probes use `"grade": "exact"`. The expected value must appear word for word in the conversation.

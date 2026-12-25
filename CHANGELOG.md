@@ -2,6 +2,11 @@
 
 ## 0.1.2, 2026-12-25
 
+- **Small findings survive.** A limit you came across or a bug you left alone is what a summary drops first. TIDEMARK now
+  lists up to 40 of them, looks each one up in the new summary, and puts back what is missing.
+- Summaries copy names, numbers, paths and table rows exactly. In sessions of about 410,000 tokens, that kept clearly more.
+- One bad line in the model's reply costs that line and no longer the whole measurement.
+
 - `/tidemark now the exact SQL` asks this one summary to keep that as well. The new setting "Also keep" does it for every
   compaction TIDEMARK starts. Both are added to TIDEMARK's own instructions.
 - `/tidemark now` before the first reply of a resumed session compacted without measuring. It now says to send one message
