@@ -21,6 +21,8 @@ of a few points mean nothing.
 
 Unit tests: 266. Session tests: 10. Claude Code: 2.1.357, 2.1.358. Open findings of the security scanners: 0. Runtime dependencies: 0.
 
+The two largest sessions ran before the last security fixes, which check each finding against the conversation. Replayed on the same sessions, that check kept all 40 findings on both models, so they were not run again.
+
 ## What is measured
 
 - **Normal and poor compaction:** eight scripted conversations. "Poor" tells the summarizer to keep only the goal, to see what the repair can do.

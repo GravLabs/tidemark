@@ -42,11 +42,11 @@ blocks a compaction.
 5. A note with the lost items goes back into the conversation. After your next message, those are asked once more.
 
 The list also has up to 40 small findings along the way, such as a hard-coded limit or a bug left alone. TIDEMARK looks for
-each in the new summary and puts back the ones that are missing.
+each in the new summary and puts back the ones that are missing, marked as not checked. `/tidemark` shows where to read the list.
 
 ## Does it work?
 
-In our trials, the score was typically within 3 to 5 points of what the session really still knew. After deliberately
+In our trials, the score was on average within 2 to 7 points of what the session really still knew. After deliberately
 poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 35B-A3B (8-bit, run locally).
 
 - **In a session of 940,000 tokens** on Sonnet 5.6, Claude Code alone kept 86 of 100 planted facts and nearly all of what the person
@@ -88,7 +88,7 @@ Run `/plugin configure tidemark@gravlabs`.
 
 | Setting | Default | |
 | --- | --- | --- |
-| Also keep | empty | What every compaction started by TIDEMARK should keep as well. Added to its own instructions, so it cannot drop anything |
+| Also keep | empty | What every compaction started by TIDEMARK should keep as well. Added after its own instructions |
 | Preparation budget | 90000 ms | After this, it compacts without a score |
 | Quiet wait | 20000 ms | The countdown before an automatic start |
 | Usage recording | off | See above |
