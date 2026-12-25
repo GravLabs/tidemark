@@ -5,7 +5,7 @@ const OURS = 'Keep goals, decisions with reasons, rejected options, the next ste
 /** Longest addition: it is an instruction, not a place for notes. */
 const ADDED_MAX = 500
 
-/** Our own instructions, and what the person wants kept as well. Theirs is added, so it cannot drop anything of ours. */
+/** Our own instructions, and what the person wants kept as well. Theirs comes after ours and does not replace it. */
 export function compactInstructions(...added: string[]): string {
   const theirs = new Set(added.map((a) => plain(a, ADDED_MAX)).filter((a) => a !== ''))
   return [OURS, ...[...theirs].map((a) => 'Also keep: ' + a)].join(' ')

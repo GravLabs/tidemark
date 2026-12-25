@@ -1,4 +1,14 @@
 {
+ "checks": {
+  "claude": [
+   "2.1.357",
+   "2.1.358"
+  ],
+  "findings": 0,
+  "session": 10,
+  "sessionFailed": 0,
+  "unit": 256
+ },
  "engines": {
   "cloud": {
    "large": {

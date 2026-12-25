@@ -21,13 +21,21 @@ export function findingsPrompt(): string {
   ].join('\n')
 }
 
-/** The findings in a reply: plain lines, each once, as many as we keep. Anything else in the list is skipped. */
+/** The texts in a reply, whole: they are redacted before anything shortens them. Anything else in the list is skipped. */
 export function parseFindings(text: string): string[] {
   const json = extractJson(text)
   const value: unknown = json === null ? null : JSON.parse(json)?.findings
-  if (!Array.isArray(value)) return []
-  const texts = value.filter((v): v is string => typeof v === 'string').map((v) => plain(v, LENGTH_MAX))
-  return [...new Set(texts.filter((t) => t !== ''))].slice(0, FINDINGS_MAX)
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+/** Redacted findings as plain lines, each once, as many as we keep, and only those the conversation bears out. */
+export function usableFindings(texts: string[], conversation: string): string[] {
+  const said = conversation.toLowerCase()
+  const lines = new Set(texts.map((t) => plain(t, LENGTH_MAX)))
+  return [...lines].filter((line) => {
+    const facts = [...words(line)].filter(isFact).map(bareNumber)
+    return facts.length > 0 && facts.every((f) => said.includes(f))
+  }).slice(0, FINDINGS_MAX)
 }
 
 /** The words that carry a text: numbers, names, and longer words. Of a path only the file, since a summary shortens paths. */
@@ -37,12 +45,22 @@ function words(text: string): Set<string> {
   return new Set(bare.filter((w) => /\p{N}/u.test(w) || w.length > 3))
 }
 
+/** A number or a file name: what a finding can be checked by. */
+function isFact(word: string): boolean {
+  return /^\p{N}|\.\p{L}/u.test(word)
+}
+
+/** A number without its unit, since "30s" may have been said as "30 seconds". */
+function bareNumber(word: string): string {
+  return /\.\p{L}/u.test(word) ? word : (word.match(/^[\p{N}.]*\p{N}/u)?.[0] ?? word)
+}
+
 /** The findings that no line of the summary still tells. Every number and file name of a finding has to be there. */
 export function lostFindings(findings: string[], summary: string): string[] {
   const lines = summary.split('\n').map(words)
   return findings.filter((finding) => {
     const wanted = words(finding)
-    const needed = [...wanted].filter((w) => /^\p{N}|\.\p{L}/u.test(w))
+    const needed = [...wanted].filter(isFact)
     return !lines.some((line) => needed.every((x) => line.has(x)) && [...wanted].filter((w) => line.has(w)).length >= ENOUGH * wanted.size)
   })
 }

@@ -3,14 +3,14 @@
 import type { Register } from 'claude-code'
 
 import { initialState, step } from '../src/machine'
-import { ActionType, DropReason, EndedBy, EventType, GradeBy, Kind, Origin, Phase, StartedBy, Status, TurnEnd, UsageEvent, Verdict, WhyNot, type Action, type Dropped, type Event, type Grade, type Probe, type RestoreMap, type State, type Step } from '../src/types'
+import { ActionType, EndedBy, EventType, GradeBy, Kind, Origin, Phase, StartedBy, Status, TurnEnd, UsageEvent, Verdict, WhyNot, type Action, type Dropped, type Event, type Grade, type Probe, type RestoreMap, type State, type Step } from '../src/types'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { lostOf, gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
 import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain, uncheckedEntries } from '../src/restore'
 import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { compactInstructions } from '../src/instructions'
-import { findingsPrompt, lostFindings, parseFindings } from '../src/findings'
+import { findingsPrompt, lostFindings, parseFindings, usableFindings } from '../src/findings'
 import { recordDir, recordFiles, scoreLine, projectFolder, oldCycles, CYCLE_FILES } from '../src/store'
 import { versionNotice, otherPlugins, otherNotice } from '../src/notices'
 import type { Receipt } from '../src/store'
@@ -20,6 +20,8 @@ import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, usagePath, usa
 class Interrupted extends Error {}
 /** How long a finished preparation waits for the small findings. */
 const FINDINGS_WAIT_MS = 15000
+/** How long before the deadline that wait has to end. */
+const DEADLINE_MARGIN_MS = 1000
 const POLL_MS = 200
 const STALE_LIMIT = 2
 let budgetMs = 90000
@@ -32,8 +34,8 @@ type Cycle = {
   map: RestoreMap | null
   kept: Probe[]
   dropped: Dropped[]
-  /** Entries whose answer was never said, or not known before the compaction. */
-  doubtful: Set<string>
+  /** What the person asked this one compaction to keep as well. */
+  keep: string
   /** The small findings that are not in the new summary. */
   lostFindings: string[]
   baseline: Grade[] | null
@@ -82,9 +84,11 @@ enum Request {
   Running,
 }
 let request = Request.None
-/** What the person wrote behind /tidemark now: keep this too, this once. */
+/** What the person wrote behind the last /tidemark now. It counts only for the cycle that request starts. */
 let keepOnce = ''
 let loggedNoData = false
+/** Where the last compaction's files are. */
+let lastDir = ''
 // The quiet wait that counts; a higher number has replaced or ended it.
 let waitNo = 0
 // Whether a compaction may start by itself: /tidemark off, kept across sessions.
@@ -274,7 +278,6 @@ async function run($: any, result: Step, by: EndedBy): Promise<void> {
       // A stopped preparation is recorded too: how often, and how.
       recordPrepare($, cycle, false, by, await $.clock.now())
       request = Request.None
-      keepOnce = ''
       abort?.abort()
       abort = null
       cycleNo += 1
@@ -330,7 +333,6 @@ async function reset($: any): Promise<void> {
   cycle = null
   pendingQuiz = false
   request = Request.None
-  keepOnce = ''
   lastQuiet = ''
 }
 
@@ -410,12 +412,11 @@ async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal): Promi
   return null
 }
 
-/** The small findings. Never a reason to wait for long, to stop or to fail: without them the rest still works. */
+/** The small findings. Never a reason to wait for long or to fail: without them the rest still works. */
 async function askFindings($: any, signal: AbortSignal): Promise<string[]> {
-  const r = await $.model.fork({ prompt: findingsPrompt() }, { signal })
-  if (!r.isAnswered) return []
-  addTok(r.usage)
-  return parseFindings(r.text)
+  const r = await forkAsk($, findingsPrompt(), signal)
+  if (r === null) return []
+  return usableFindings(await redacted($, parseFindings(r.text)), JSON.stringify(await $.session.messages({ as: 'api' })))
 }
 
 async function gradeAll($: any, probes: Probe[], answers: Record<string, string>, signal?: AbortSignal): Promise<Grade[] | null> {
@@ -454,7 +455,7 @@ async function doPrepare($: any): Promise<void> {
   cycleNo += 1
   const my = cycleNo
   const mine: Cycle = {
-    n: my, map: null, kept: [], dropped: [], doubtful: new Set(), lostFindings: [], baseline: null, baselineTokens: null, before: null, after: null,
+    n: my, map: null, kept: [], dropped: [], keep: request === Request.None ? '' : keepOnce, lostFindings: [], baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
     restoreFailed: false, late: false, folder: '', deadlineFired: false, prepareRecorded: false, fill: S.fill,
@@ -538,19 +539,15 @@ async function doPrepare($: any): Promise<void> {
     cycle.baseline = grades
     const kept = dropFailedBaseline(validated.kept, grades)
     cycle.kept = kept
-    const good = new Set(kept.map((p) => p.id))
-    const neverSaid = new Set(validated.dropped.filter((d) => d.reason === DropReason.NotSaid).map((d) => d.id))
-    const asked = new Set(validated.kept.map((p) => p.id))
-    cycle.doubtful = new Set(
-      map.probes.filter((p) => neverSaid.has(p.id) || (asked.has(p.id) && !good.has(p.id))).map((p) => p.entry),
-    )
     // The map must carry a goal and a next_step; the baseline only has to
     // leave at least four probes of any kind, so one partly right answer
     // about the goal no longer voids the whole measurement.
     cycle.measured = hasRequired(validated.kept) && kept.length >= 4
     if (!cycle.measured) mine.whyNot = WhyNot.TooFewAfterBaseline
-    // Everything else is ready: a little more patience for the findings.
-    await Promise.race([findings, $.clock.sleep(FINDINGS_WAIT_MS)])
+    // Everything else is ready: a little more patience for the findings, but
+    // never up to the deadline, which would throw the measurement away.
+    const left = budgetMs - ((await $.clock.now()) - mine.startedAt) - DEADLINE_MARGIN_MS
+    await Promise.race([findings, $.clock.sleep(Math.max(0, Math.min(FINDINGS_WAIT_MS, left)))])
     if (cycle !== mine) return
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
@@ -593,8 +590,7 @@ async function recordCompaction($: any, mine: Cycle | null, started: number, res
 async function doCompact($: any): Promise<void> {
   const mine = cycle
   const started = await $.clock.now()
-  const instructions = compactInstructions(alsoKeep, keepOnce)
-  keepOnce = ''
+  const instructions = compactInstructions(alsoKeep, mine?.keep ?? '')
   const result = await $.session.compact({ instructions }).catch(() => null)
   if (cycle !== mine) return
   const ok = await recordCompaction($, mine, started, result)
@@ -674,9 +670,11 @@ async function doRestore($: any): Promise<void> {
     }
     // Entries the map holds but no kept probe tests cannot be checked; when
     // something was lost they ride the note too, uncounted and unaudited.
-    const unchecked = lost.length === 0 ? [] : uncheckedEntries(mine.map, mine.kept, mine.doubtful)
-    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked, mine.lostFindings)
-    const redacted = await $.session.redact(note)
+    // Redacted before the note shortens anything: half a key is not recognized.
+    const map = await redacted($, mine.map)
+    const unchecked = lost.length === 0 ? [] : uncheckedEntries(map, mine.dropped)
+    const note = gapNote(map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked, mine.lostFindings)
+    const safe = await $.session.redact(note)
     if (cycle !== mine) return
     // A "system" notice is never read by the model; the note must ride the
     // next turn, so it goes in as a user row, appended without starting one.
@@ -684,7 +682,7 @@ async function doRestore($: any): Promise<void> {
       message: {
         type: 'user',
         name: 'tidemark.restore',
-        content: [{ type: 'text', text: redacted }],
+        content: [{ type: 'text', text: safe }],
         data: { n: mine.n, lost: lost.map((g) => g.probe) },
       },
     })
@@ -733,10 +731,9 @@ async function doAudit($: any): Promise<void> {
       await updateReceipt($, mine, mine.audit.status)
     }
     if (mine.audit.status === Status.Partial) {
-      const names = mine.audit.missing
-        .map((id) => plain(mine.map?.probes.find((p) => p.id === id)?.expected ?? id, 80))
-        .join(', ')
-      $.ui.log(await $.session.redact('still missing: ' + names + '.'))
+      // Redacted before it is shortened, as in the note.
+      const texts = await redacted($, mine.audit.missing.map((id) => mine.map?.probes.find((p) => p.id === id)?.expected ?? id))
+      $.ui.log(await $.session.redact('still missing: ' + texts.map((t) => plain(t, 80)).join(', ') + '.'))
     }
     await tell($, { type: EventType.Audited })
   } catch {
@@ -798,6 +795,7 @@ async function writeCycleFiles($: any, mine: Cycle, status: Receipt['status']): 
   await $.fs.write(dir + '/map.json', files.mapJson)
   await $.fs.write(dir + '/probes.json', files.probesJson)
   await $.fs.write(dir + '/receipt.json', files.receiptJson)
+  lastDir = dir
   return dir
 }
 
@@ -930,6 +928,8 @@ async function notices($: any): Promise<void> {
 // ---- the /tidemark command ----
 
 async function runNow($: any, keep: string): Promise<void> {
+  // The first one goes on as asked, with its own wish.
+  if (request === Request.Running) return $.ui.log('not started: already preparing.')
   request = Request.Asked
   keepOnce = keep
   // Send the current quiet state first, so a session that is already quiet
@@ -948,7 +948,6 @@ async function runNow($: any, keep: string): Promise<void> {
   }
   if (request !== Request.Asked) return
   request = Request.None
-  keepOnce = ''
   const q = await quietOf($)
   const reason = !q.idle ? 'the session is busy' : !q.draftEmpty ? 'the prompt box is not empty' : 'a cycle is still finishing'
   $.ui.log('not started: ' + reason + '.')
@@ -1002,7 +1001,8 @@ async function answer($: any, args: string): Promise<string> {
     return 'usage logging ' + (usageOn ? 'on' : 'off') + '. Files: ' + (path ?? 'no plugin data folder') + '.\n' + usageSummary(text)
   }
   if (verb !== '') return 'not a command: ' + plain(args, 40) + '. Try /tidemark, or /tidemark now, on, off or usage.'
-  return statusLine(S.phase, await fillOf($), lastScore, S.waiting, autoOn)
+  const line = statusLine(S.phase, await fillOf($), lastScore, S.waiting, autoOn)
+  return lastDir === '' ? line : line + '\nThe last map, with the small findings: ' + lastDir + '/map.json'
 }
 
 // ---- wiring ----
@@ -1024,6 +1024,7 @@ export const register: Register = (on, options: any) => {
     cycle = null
     cycleNo = 0
     lastScore = null
+    lastDir = ''
     pendingQuiz = false
     lastQuiet = ''
     try {
