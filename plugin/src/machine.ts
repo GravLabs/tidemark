@@ -15,6 +15,9 @@ import type { Action, Event, State, Step } from './types'
  *   fill-below-trigger exit (the /clear case).
  * - waiting: whether the quiet wait before an automatic start is running.
  * - auto: whether a compaction may start by itself (/tidemark off).
+ * - spent: this quiet moment has had its automatic start: it ran, or the
+ *   person stopped it. Only another reply opens a new one.
+ * - low: the lowest fill seen since the last compaction, or null.
  * `step` still accepts and returns State.
  */
 export type InternalState = State & {
@@ -23,7 +26,12 @@ export type InternalState = State & {
   dueByManual: boolean
   waiting: boolean
   auto: boolean
+  spent: boolean
+  low: number | null
 }
+
+/** After a compaction, how much the context must grow before another may start by itself. */
+const REGROWTH = 10
 
 export function initialState(trigger = 80): InternalState {
   return {
@@ -40,6 +48,8 @@ export function initialState(trigger = 80): InternalState {
     dueByManual: false,
     waiting: false,
     auto: true,
+    spent: false,
+    low: null,
   }
 }
 
@@ -56,6 +66,8 @@ export function step(state: State, event: Event): Step {
     dueByManual: (state as InternalState).dueByManual ?? false,
     waiting: (state as InternalState).waiting ?? false,
     auto: (state as InternalState).auto ?? true,
+    spent: (state as InternalState).spent ?? false,
+    low: (state as InternalState).low ?? null,
   }
   const actions: Action[] = []
   const wasDue = s.phase === 'DUE'
@@ -65,6 +77,8 @@ export function step(state: State, event: Event): Step {
     case 'turnEnded':
       s.fill = event.fill
       s.lastTurnNormal = event.reason === 'answer'
+      s.spent = false
+      if (s.fill !== null) s.low = Math.min(s.low ?? s.fill, s.fill)
       break
     case 'stopped':
       s.lastTurnNormal = false
@@ -79,6 +93,7 @@ export function step(state: State, event: Event): Step {
       break
     case 'auto':
       s.auto = event.on
+      if (event.on) s.spent = false
       break
   }
 
@@ -114,7 +129,7 @@ export function step(state: State, event: Event): Step {
       if (s.auto && s.fill !== null && s.fill >= s.trigger) {
         s.phase = 'DUE'
         // Rule 3: checked after every event, including the one that made it due.
-        if (quiet(s)) {
+        if (quiet(s) && !s.spent) {
           s.waiting = true
           actions.push({ type: 'wait' })
         }
@@ -146,10 +161,11 @@ export function step(state: State, event: Event): Step {
         break
       }
       if (!quiet(s)) {
-        // A draft, Esc or a new prompt ends the wait; the next quiet moment
-        // starts a new one.
+        // A draft, Esc or a new prompt ends the wait. An empty box does not
+        // bring it back: the person is there.
         if (s.waiting) {
           s.waiting = false
+          s.spent = true
           actions.push({ type: 'cancelWait' })
         }
         break
@@ -159,7 +175,7 @@ export function step(state: State, event: Event): Step {
         s.phase = 'PREPARE'
         s.origin = 'own'
         actions.push({ type: 'prepare' })
-      } else if (!s.waiting) {
+      } else if (!s.waiting && !s.spent) {
         s.waiting = true
         actions.push({ type: 'wait' })
       }
@@ -209,6 +225,7 @@ export function step(state: State, event: Event): Step {
         if (event.ok) {
           // Rule 7: fill is unknown until the next turn reports it.
           s.fill = null
+          s.low = null
           if (s.measured) {
             s.phase = 'QUIZ'
             actions.push({ type: 'quiz' })
@@ -323,10 +340,22 @@ export function step(state: State, event: Event): Step {
       // Rule 11: back to WATCH only once recorded, with a known fill below it.
       if (s.recorded && s.fill !== null && s.fill < s.trigger) {
         s.phase = 'WATCH'
+      } else if (s.recorded && s.auto && s.fill !== null && s.low !== null && s.fill >= s.low + REGROWTH) {
+        // Never seen below the trigger since the compaction, but well grown
+        // again. Without the growth, a context that stays large would be
+        // compacted after every reply.
+        s.phase = 'DUE'
+        if (quiet(s) && !s.spent) {
+          s.waiting = true
+          actions.push({ type: 'wait' })
+        }
       }
       break
     }
   }
+
+  // Our own preparation uses up this quiet moment, also when it is cancelled.
+  if (s.phase === 'PREPARE' && s.origin === 'own') s.spent = true
 
   // Leaving DUE clears the manual exemption and ends a wait, before anything
   // that starts instead.

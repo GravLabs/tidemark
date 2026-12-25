@@ -567,10 +567,12 @@ test('typing ends the wait; an empty box starts a new full wait', async ($: any,
   await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
   x.draft = 'my own words'
   await until(() => notice(x) === '', 'the notice to go')
-  await tick(700)
+  await tick(300)
   expect(x.forks.length).toBe(0)
   const from = x.status.length
   x.draft = ''
+  await tick(700)
+  expect(announced(x, from)).toBe(false)
   await turn($)
   await until(() => announced(x, from), 'a new full wait')
 })

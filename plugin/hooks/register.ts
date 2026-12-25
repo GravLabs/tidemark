@@ -401,7 +401,6 @@ async function doPrepare($: any): Promise<void> {
       validated = v
       break
     }
-    if (signal.aborted) return
     if (map === null || validated === null || cycle !== mine) return finishPrepared($, my, false)
     cycle.map = map
     cycle.kept = validated.kept

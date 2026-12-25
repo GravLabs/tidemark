@@ -47,7 +47,9 @@ falls below the trigger while waiting (after `/clear`, for example), the state r
 
 **The 20-second wait** starts when a reply ends and the moment is quiet. A line under the prompt counts down: "compacting
 in 14 s · Esc or typing cancels (context 84%)". Typing, Esc or a new prompt ends it, and the next reply can start a new
-one. `/tidemark now` skips the wait. `/tidemark off` stops automatic starts in every session until `/tidemark on`; it also
+one. An empty box does not bring it back. After a compaction, the next one can start by itself once usage has been below the
+trigger, or has grown 10 points above its lowest reading since. Without that, a context that stays large would be
+compacted after every reply. `/tidemark now` skips the wait. `/tidemark off` stops automatic starts in every session until `/tidemark on`; it also
 leaves typed and automatic compactions alone. With nobody at the prompt (`claude -p`, the SDK) nothing starts by itself.
 
 **Compactions TIDEMARK did not start** (automatic, or a typed `/compact`) go through its `session.compact` hook, which
