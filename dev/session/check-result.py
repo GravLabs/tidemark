@@ -11,7 +11,7 @@ with open(path) as f:
 with open(os.path.join(manifest['state'], 'debug.log')) as fh:
     debug = fh.read()
 problems = []
-kept = debug.count('tidemark: kept 100 of 100.')
+kept = debug.count('ui.log: kept 100 of 100.')
 if kept != 1:
     problems.append('result line shown ' + str(kept) + ' times, want exactly 1')
 if 'still missing' in debug:
