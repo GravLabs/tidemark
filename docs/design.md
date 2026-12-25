@@ -189,7 +189,8 @@ Code reports a point, `autoCompactThreshold`, which follows a fixed window but n
 (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), although it obeys both. The real point is the lower of the reported one and that
 percentage of the usable window, which is the reported point plus 13,000 tokens. With 90% and a window of 1,000,000 it
 reports 967,000 and compacts at about 882,000. `src/point.ts` does this sum. The 13,000 is Claude Code's own margin on
-this version, so measure again on a new one.
+this version, so measure again on a new one. If the first request of a conversation is already very large, Claude Code
+reports a higher point (first request 300,000: 598,000 instead of 367,000), so we read it after every reply.
 
 **Esc** reaches a plugin as `session.stop` only while a reply is running. Between replies, only `ui.key` hears it, and the
 engine gives that hook 50 ms. So a request that comes back interrupted, though we did not stop it, also counts as Esc. The
