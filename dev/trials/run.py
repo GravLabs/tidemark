@@ -201,7 +201,7 @@ def main():
     p.add_argument('--rounds', type=int, default=1, help='measured compactions in one session')
     p.add_argument('--restore', action='store_true', help='put lost items back and ask the hidden questions again')
     p.add_argument('--keep', action='store_true', help='keep the session folders')
-    p.add_argument('--commit', default='HEAD', help='plugin version to test')
+    p.add_argument('--commit', default='HEAD', help='plugin version to test; 3789c99 or later')
     p.add_argument('--out', required=True, help='results file, one JSON line per session; finished runs in it are skipped')
     a = p.parse_args()
     key = lambda r: (r['engine'], r['scenario'], r['seed'], r['summary'], r['reads'], r['rounds'])

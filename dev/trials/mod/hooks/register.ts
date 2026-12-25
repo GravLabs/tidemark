@@ -77,7 +77,7 @@ async function measure($: any, cfg: any): Promise<void> {
     kept = b.grades ? dropFailedBaseline(kept, b.grades) : []
   }
   rec.kept = kept.map(p => p.id)
-  rec.measured = hasRequired(kept)
+  rec.measured = kept.length >= 4
   await quiz($, 'hiddenBefore', cfg.hidden)
   const c: any = await $.session.compact(cfg.instructions ? { instructions: cfg.instructions } : { instructions: 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.' })
   if (c.skip) throw new Error('compaction skipped: ' + c.skip)
@@ -89,7 +89,9 @@ async function measure($: any, cfg: any): Promise<void> {
   }
   const grades = rec.after1?.grades
   if (cfg.restore && grades && grades.some((g: any) => g.verdict !== 'correct')) {
-    rec.note = gapNote(rec.map, grades, '(not saved in this trial)')
+    // As the plugin does: entries no kept question tests go into the note as well.
+    const unchecked = rec.map.entries.filter((e: any) => !kept.some(p => p.entry === e.id))
+    rec.note = gapNote(rec.map, grades, '', unchecked)
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: rec.note }] } })
   }
 }
