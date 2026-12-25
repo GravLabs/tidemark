@@ -95,6 +95,7 @@ for l in open(sys.argv[1]):
 echo "W1=$(grep -a 'fs.write (tidemark)' "$R1/state/debug.log" 2>/dev/null | grep -o 'usage/[0-9a-f]*\.jsonl ([0-9]* bytes)' | tr '\n' ';')"
 echo "D1=$(grep -a 'session.start settled\|session.load settled\|fs.list (tidemark)\|config.list' "$R1/state/debug.log" 2>/dev/null | cut -c1-120 | tr '\n' ';')"
 echo "E1=$(grep -a 'fs.write (tidemark)' "$R1/state/debug.log" 2>/dev/null | grep -o 'usage/[0-9a-f]*' | sort | uniq -c | tr '\n' ';')"
+cp -r "$R1/cfg/plugins/data/tidemark-inline/usage" /tmp/usagetest-run3-part1
 $S stop || fail "stop after run 3 part 1"
 DATA="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['cfg'])")/plugins/data/tidemark-inline/usage"
 mkdir -p "$DATA"
@@ -107,6 +108,6 @@ sleep 3
 R2="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['root'])")"
 echo "PD2=$(grep -a -- '--plugin-dir /' "$R2/state/debug.log" | head -1 | grep -o -- '--plugin-dir /[^ ]*')"
 echo "U2=$(ls "$R2/cfg/plugins/data/tidemark-inline/usage" 2>/dev/null | tr '\n' ' ')"
-python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run3 "$R1" || fail "run 3 checks"
+python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run3 /tmp/usagetest-run3-part1 || fail "run 3 checks"
 echo "usagetest run 3: PASS"
 $S stop || fail "stop after run 3"
