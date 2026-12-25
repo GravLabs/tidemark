@@ -42,6 +42,15 @@ test('gapNote leaves the map path out when there is no data folder', () => {
   expect(note).not.toContain('Full map:')
 })
 
+test('gapNote lists unchecked entries under their own line when something was lost', () => {
+  const unchecked = [{ id: 'e9', kind: 'reference', text: 'ticket TM-999' } as never]
+  const note = gapNote(MAP, [{ probe: 'p2', verdict: 'wrong' }], '/m', unchecked)
+  expect(note).toContain('Not checked, included to be safe:')
+  expect(note).toContain('- ticket TM-999')
+  // The unchecked entry is not counted: the count comes from the lost grades.
+  expect(note).toContain('- use CSV for the export (corrected: e p2)')
+})
+
 test('gapNote carries the pointer when the entry has one', () => {
   const note = gapNote(MAP, [{ probe: 'p1', verdict: 'partial' }], '/m')
   expect(note).toContain('[docs/design.md:1]')

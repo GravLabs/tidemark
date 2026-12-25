@@ -255,7 +255,10 @@ async function doPrepare($: any): Promise<void> {
     cycle.baseline = grades
     const kept = dropFailedBaseline(validated.kept, grades)
     cycle.kept = kept
-    cycle.measured = hasRequired(kept)
+    // The map must carry a goal and a next_step; the baseline only has to
+    // leave at least four probes of any kind, so one partly right answer
+    // about the goal no longer voids the whole measurement.
+    cycle.measured = hasRequired(validated.kept) && kept.length >= 4
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
   } catch {
@@ -350,7 +353,10 @@ async function doRestore($: any): Promise<void> {
     // points to map.json; the receipt starts UNCHECKED and the audit updates
     // it, so closing the session cannot lose the score.
     const dir = dataDir === null ? null : await writeCycleFiles($, mine, lost.length > 0 ? 'UNCHECKED' : 'KEPT')
-    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json')
+    // Entries the map holds but no kept probe tests cannot be checked; when
+    // something was lost they ride the note too, uncounted and unaudited.
+    const unchecked = (mine.map?.entries ?? []).filter((e) => !(mine.kept ?? []).some((p) => p.entry === e.id))
+    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked)
     const redacted = await $.session.redact(note)
     if (cycle !== mine) return
     // A "system" notice is never read by the model; the note must ride the

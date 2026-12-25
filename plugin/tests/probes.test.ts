@@ -192,29 +192,29 @@ test('drops empty questions and empty expected answers', () => {
   ])
 })
 
-test('keeps at most 8 and never cuts goal or next_step to make room', () => {
+test('keeps at most 12 and never cuts goal or next_step to make room', () => {
   const probes: Probe[] = []
-  for (let i = 1; i <= 9; i++) {
+  for (let i = 1; i <= 13; i++) {
     probes.push(probe('p' + i, 'decision', 'model', 'Question ' + i + '?', 'answer ' + i))
   }
-  // goal sits at position 9, past the cap.
-  probes[8] = probe('p9', 'goal', 'model', 'What are we building?', 'ship the plugin')
+  // goal sits at position 13, past the cap.
+  probes[12] = probe('p13', 'goal', 'model', 'What are we building?', 'ship the plugin')
   const r = validateProbes(mapWith(probes), 'x')
-  expect(r.kept).toHaveLength(8)
+  expect(r.kept).toHaveLength(12)
   expect(r.kept.some((p) => p.kind === 'goal')).toBe(true)
-  expect(r.dropped).toEqual([{ id: 'p8', reason: 'over the 8-probe cap' }])
+  expect(r.dropped).toEqual([{ id: 'p12', reason: 'over the 12-probe cap' }])
 })
 
 test('a required probe past the cap replaces the last optional one, not an earlier one', () => {
   const probes: Probe[] = []
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 12; i++) {
     probes.push(probe('p' + i, 'decision', 'model', 'Question ' + i + '?', 'answer ' + i))
   }
-  probes.push(probe('p9', 'next_step', 'model', 'What is next?', 'write the tests'))
+  probes.push(probe('p13', 'next_step', 'model', 'What is next?', 'write the tests'))
   const r = validateProbes(mapWith(probes), 'x')
-  expect(r.kept).toHaveLength(8)
-  expect(r.kept[7].id).toBe('p9')
-  expect(r.dropped).toEqual([{ id: 'p8', reason: 'over the 8-probe cap' }])
+  expect(r.kept).toHaveLength(12)
+  expect(r.kept[11].id).toBe('p13')
+  expect(r.dropped).toEqual([{ id: 'p12', reason: 'over the 12-probe cap' }])
 })
 
 // ---- hasRequired ----
@@ -291,7 +291,7 @@ test('mapPrompt says what it must say', () => {
   expect(p).toContain('word for word')
   expect(p).toContain('CLAUDE.md')
   expect(p).toContain('no tools are available')
-  expect(p).toContain('5 to 8')
+  expect(p).toContain('exactly one question for every entry, and at most 12 entries in all')
 })
 
 test('quizPrompt asks exact probes for the bare value only (point 1)', () => {

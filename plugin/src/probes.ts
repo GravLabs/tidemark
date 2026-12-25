@@ -176,7 +176,7 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
   const isRequired = (p: Probe) => p.kind === 'goal' || p.kind === 'next_step'
   let chosen = valid
   if (valid.length > 8) {
-    chosen = valid.slice(0, 8)
+    chosen = valid.slice(0, 12)
     for (const probe of valid.slice(8)) {
       if (!isRequired(probe)) continue
       let idx = -1
@@ -191,7 +191,7 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
   }
   const chosenIds = new Set(chosen.map((p) => p.id))
   for (const probe of valid) {
-    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: 'over the 8-probe cap' })
+    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: 'over the 12-probe cap' })
   }
   kept.push(...chosen)
   return { kept, dropped }
@@ -241,7 +241,7 @@ export function mapPrompt(problem?: string): string {
     '  Each entry: { "id": string, "kind": one of "goal", "decision", "ruled_out", "next_step",',
     '  "reference", "open_question", "text": string, "pointer"?: string }.',
     '  The pointer is a file path with line range, or an id, where the entry came from.',
-    '- "probes": 5 to 8 questions, one per entry, each { "id": string, "entry": the entry id it tests,',
+    '- "probes": exactly one question for every entry, and at most 12 entries in all, each { "id": string, "entry": the entry id it tests,',
     '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
     'Rules:',
     '- A "goal" and a "next_step" probe are required; use the other kinds when the conversation has them.',
