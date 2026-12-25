@@ -5,8 +5,10 @@ import os
 import sys
 import time
 
+from session import MANIFEST as MANIFEST_FILE
+
 run = sys.argv[2] if len(sys.argv) > 2 else sys.argv[1]
-path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+path = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
 with open(path) as f:
     manifest = json.load(f)
 with open(os.path.join(manifest['state'], 'api.log')) as f:
@@ -63,7 +65,7 @@ elif run == 'G3':
             problems.append('a quiz ran inside the compaction hook')
 elif run == 'G4':
     # The command returns its status to the screen, not to the log.
-    with open('/tmp/tidemark-g4-screen.txt') as fh:
+    with open(sys.argv[3]) as fh:
         screen = fh.read()
     if 'Context is 50% of the way to automatic' not in screen:
         problems.append('the screen does not show the fill sentence')

@@ -99,7 +99,7 @@ $S stop || fail "stop after run C"
 # ---- run D: closed before the audit leaves an UNCHECKED receipt ----
 # A leftover run file whose folder is gone and whose api is dead must not
 # block the next start.
-printf '{"root": "/tmp/tidemark-session-gone", "state": "/tmp/tidemark-session-gone/state", "tmux": null, "api_pid": 999999}' > /tmp/tidemark-session-run.json
+printf '{"root": "/tmp/tidemark-session-gone0000", "state": "/tmp/tidemark-session-gone0000/state", "tmux": null, "api_pid": 999999}' > "$TIDEMARK_MANIFEST"
 start || fail "start run D"
 $S set-replies "$REPLIES" || fail "replies run D"
 # Run D starts over a leftover run file: give the first prompt room to arrive.
@@ -115,7 +115,7 @@ $S wait-log "PROMPT-TWO" || fail "prompt two run D never reached the API"
 sleep 1
 $S say "/tidemark now" || fail "tidemark now run D"
 $S wait-kind summarize || fail "no compaction after /tidemark now run D"
-R=$(dirname "$(python3 -c "import json;print(json.load(open('/tmp/tidemark-session-run.json'))['state'])")")
+R=$(dirname "$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['state'])")")
 for _ in $(seq 1 20); do
   find "$R/cfg" "$R/home" -name receipt.json 2>/dev/null | grep -q . && break
   sleep 0.5

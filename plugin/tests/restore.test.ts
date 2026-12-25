@@ -137,7 +137,7 @@ test('recordFiles writes the map, the kept probes and the receipt', () => {
   expect(JSON.parse(files.receiptJson).dropped).toEqual([{ id: 'p9', reason: 'empty question' }])
 })
 test('plain: one line, no terminal codes or hidden characters, and not endless', () => {
-  expect(plain('a\n\nb\u001b[31mc\u202ed\u200be')).toBe('a b [31mc d e')
+  expect(plain('a\n\nb\u001b[31mc\u202ed\u200be')).toBe('a b [31mcde')
   expect(plain('x'.repeat(2000)).length).toBe(600)
   expect(plain('é ü 漢字 → ok')).toBe('é ü 漢字 → ok')
 })

@@ -6,7 +6,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+path = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
 with open(path) as f:
     manifest = json.load(f)
 
@@ -18,6 +18,8 @@ problems = []
 # The receipt: score below 100 and RESTORED after the audit turn. The record
 # lands after the audit turn settles, so poll for it.
 import time
+
+from session import MANIFEST as MANIFEST_FILE
 
 receipt = None
 deadline = time.time() + 25

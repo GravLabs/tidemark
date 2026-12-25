@@ -10,8 +10,10 @@ import json
 import os
 import sys
 
+from session import MANIFEST as MANIFEST_FILE
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-MANIFEST = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+MANIFEST = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
 
 try:
     with open(MANIFEST) as f:

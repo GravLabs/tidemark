@@ -68,7 +68,7 @@ export function scoreLine(receipt: Receipt): string {
   })
 }
 
-/** The three cycle files as text, ready to write after redaction. */
+/** The three cycle files as text. Redact the values first: see redacted() in register.ts. */
 export function recordFiles(
   map: RestoreMap,
   kept: Probe[],

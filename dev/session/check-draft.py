@@ -5,7 +5,9 @@ import json
 import os
 import sys
 
-path = sys.argv[1] if len(sys.argv) > 1 else '/tmp/tidemark-session-run.json'
+from session import MANIFEST as MANIFEST_FILE
+
+path = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
 with open(path) as f:
     manifest = json.load(f)
 

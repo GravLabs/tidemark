@@ -7,9 +7,11 @@ import os
 import sys
 import time
 
+from session import MANIFEST as MANIFEST_FILE
+
 expected = int(sys.argv[2] if len(sys.argv) > 2 else sys.argv[1])
 
-path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+path = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
 with open(path) as f:
     manifest = json.load(f)
 

@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  extractJson,
   hasRequired,
   mapPrompt,
   parseAnswers,
@@ -391,3 +392,24 @@ for (const total of [8, 9, 10, 12, 13, 15]) {
     expect(r.dropped.length).toBe(total - ids.length)
   })
 }
+
+test('a reply that is huge, or an unclosed fence before a lot of space, is refused at once', () => {
+  const began = Date.now()
+  for (const text of ['```' + ' '.repeat(99_000) + 'x', '{'.repeat(99_000), 'a {'.repeat(33_000), ' '.repeat(400_000), '```' + ' '.repeat(400_000) + 'x']) {
+    expect(parseMap(text).ok).toBe(false)
+  }
+  expect(Date.now() - began).toBeLessThan(2000)
+  expect(extractJson('{"a": "' + 'x'.repeat(100_000) + '"}')).toBe(null)
+})
+
+test('JSON in a fence is still found', () => {
+  expect(extractJson('Here:\n```json\n{"a": 1}\n```\nDone.')).toBe('{"a": 1}')
+  expect(extractJson('```\n{"a": 1}\n```')).toBe('{"a": 1}')
+})
+
+test('an exact answer with a backslash or quotes is found in the conversation', () => {
+  const path = 'C:\\Users\\a "b"\\x.toml'
+  const map = { entries: [{ id: 'e1', kind: 'reference' as const, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind: 'reference' as const, grade: 'exact' as const, question: 'Which file?', expected: path }] }
+  expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see ' + path }])).kept.length).toBe(1)
+  expect(validateProbes(map, JSON.stringify([{ role: 'user', content: 'see something else' }])).kept.length).toBe(0)
+})
