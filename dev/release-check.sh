@@ -19,6 +19,7 @@ fi
 version=$(python3 -c "import json; print(json.load(open('$manifest'))['version'])")
 grep -q "PLUGIN_VERSION = '$version'" plugin/src/usage.ts || { echo "release-check: PLUGIN_VERSION is not $version." >&2; exit 1; }
 grep -q "^## $version, " CHANGELOG.md || { echo "release-check: CHANGELOG.md has no entry for $version." >&2; exit 1; }
+python3 dev/metrics/metrics.py ready "$version" || { echo "release-check: every release publishes its metrics; see dev/metrics/metrics.py." >&2; exit 1; }
 # The setting alone proves nothing; the tests show that off writes no file.
 ./check.sh >/dev/null || { echo "release-check: check.sh fails." >&2; exit 1; }
 echo "release-check: version $version, usage recording off by default, and the tests pass."
