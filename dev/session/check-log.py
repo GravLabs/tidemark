@@ -10,10 +10,10 @@ import json
 import os
 import sys
 
-from session import MANIFEST as MANIFEST_FILE
+from where import from_args
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MANIFEST = sys.argv[1] if len(sys.argv) > 1 else MANIFEST_FILE
+MANIFEST = from_args()
 
 try:
     with open(MANIFEST) as f:
