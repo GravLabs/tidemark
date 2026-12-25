@@ -71,6 +71,7 @@ def play(engine, size, seed, arm, commit):
             again = session.trial('1-restored', dict(hidden=hidden, only=True))
             quizzes['restored'] = again['hiddenRestored']
             out['calls'] += [{k: v for k, v in c.items() if k != 'text'} for c in again.get('calls', [])]
+        out['groups'] = [f['group'] for f in facts]
         for name, q in quizzes.items():
             if q['answers'] is None:
                 raise RuntimeError(f'no answers to the questions {name}')
@@ -92,17 +93,22 @@ def play(engine, size, seed, arm, commit):
     return out
 
 
+def kept(r, quiz, findings):
+    """Points for what the person said, or for the findings along the way."""
+    return score([v for v, g in zip(r[quiz], r['groups']) if (g == 'finding') == findings]) if r.get(quiz) else None
+
+
 def report(path):
     rows = [json.loads(l) for l in open(path)]
-    print(f'{"engine":7} {"session":>9} {"arm":9} {"n":>2} {"before":>7} {"after":>6} {"repaired":>9} {"own score":>10} {"early/middle/late":>18} {"compaction":>11} {"in all":>7} {"cost":>7}')
+    print(f'{"engine":7} {"session":>9} {"arm":9} {"n":>2} {"before":>7} {"after":>6} {"repaired":>9} {"findings: before/after/repaired":>32} {"own score":>10} {"early/middle/late":>18} {"compaction":>11} {"in all":>7} {"cost":>7}')
     ok = [r for r in rows if not r.get('error')]
     for k in dict.fromkeys((r['engine'], r['size'], r['arm']) for r in ok):
         rs = [r for r in ok if (r['engine'], r['size'], r['arm']) == k]
         third = [round(mean([score(r['after'][len(r['after']) * i // 3:len(r['after']) * (i + 1) // 3]) for r in rs])) for i in range(3)]
         real = mean([r['compact']['before'] for r in rs])
         cell = lambda v, w, p=1: f'{v:>{w}.{p}f}' if v is not None else ' ' * (w - 1) + '-'
-        print(f"{k[0]:7} {round(real):>9,} {k[2]:9} {len(rs):>2} {cell(mean([score(r['before']) for r in rs]), 7)} {cell(mean([score(r['after']) for r in rs]), 6)} "
-              f"{cell(mean([score(r['restored']) for r in rs if r.get('restored')]), 9)} {cell(mean([r['own'] for r in rs]), 10, 0)} {'/'.join(map(str, third)):>18} "
+        print(f"{k[0]:7} {round(real):>9,} {k[2]:9} {len(rs):>2} {cell(mean([kept(r, 'before', False) for r in rs]), 7)} {cell(mean([kept(r, 'after', False) for r in rs]), 6)} "
+              f"{cell(mean([kept(r, 'restored', False) for r in rs]), 9)} {'/'.join(cell(mean([kept(r, q, True) for r in rs]), 1, 0).strip() for q in ('before', 'after', 'restored')):>32} {cell(mean([r['own'] for r in rs]), 10, 0)} {'/'.join(map(str, third)):>18} "
               f"{cell(mean([r['compact'].get('ms', 0) / 1000 for r in rs]), 10, 0)}s {cell(mean([r['seconds'] for r in rs]), 6, 0)}s " + (f"${mean([r['usd'] for r in rs]):>6.2f}" if 'usd' in rs[0] else '      -'))
     for r in rows:
         if r.get('error'):

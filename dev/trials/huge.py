@@ -41,6 +41,17 @@ def corpus():
     return out
 
 
+# Small things the assistant comes across and mentions once. Nobody calls them important, so a summary may well drop them.
+LEFT_OUT = ['the tenant', 'the locale', 'the time zone', 'the port', 'the user agent', 'the encoding', 'the API version', 'the region']
+FINDINGS = [
+    lambda r, p, f: ('One thing I noticed: the timeout there is hard-coded to {0} ms. I left it alone.', 'Which hard-coded timeout did you find in {p}, in ms?', str(r.randrange(210, 9800))),
+    lambda r, p, f: ('By the way, the retry loop gives up after {0} tries, although the comment says something else.', 'After how many tries does the retry loop in {p} really give up?', str(r.randrange(11, 99))),
+    lambda r, p, f: ('A side note: the cache key leaves out {0}, which could mix up entries.', 'What does the cache key in {p} leave out?', r.choice(LEFT_OUT)),
+    lambda r, p, f: ('`' + f + '` was {0} times slower with long unicode input in that run. Not our problem today.', 'How many times slower was ' + f + ' in {p} with long unicode input?', str(r.randrange(12, 97))),
+]
+FOUND = 40
+
+
 def names(text):
     return re.findall(r'^\s*(?:async def|def|class|function)\s+(\w+)', text, re.M)
 
@@ -93,7 +104,7 @@ def numbered(text, first=1):
 def test_log(r, project, path, text):
     """A test run over the functions of a file, with a failure now and then."""
     found = names(text)[:40] or ['module']
-    lines = [f'============================= test session starts ==============================', f'rootdir: /work/{project}', f'collected {len(found) * 3} items', '']
+    lines = ['============================= test session starts ==============================', f'rootdir: /work/{project}', f'collected {len(found) * 3} items', '']
     for n in found:
         for case in ('basic', 'empty', 'unicode'):
             bad = r.random() < .02
@@ -112,6 +123,7 @@ def write(folder, cwd, tokens, seed, version, model):
     r.shuffle(files)
     goal = tokens * CHARS_PER_TOKEN
     upcoming = iter(files)
+    found_so_far = 0
     for i, text in enumerate(s['turns'], 1):
         w.user(text)
         for path, content in s['files'].items():
@@ -128,8 +140,13 @@ def write(folder, cwd, tokens, seed, version, model):
                 w.tool('Read', dict(file_path=f'{cwd}/{project}/{path}', offset=at + 1, limit=400), numbered('\n'.join(lines[at:at + 400]), at + 1))
             if r.random() < .5:
                 w.tool('Bash', dict(command=f'cd {project} && pytest -v tests/{os.path.basename(path)}', description='Run the tests for this file'), test_log(r, project, path, code))
-            found = names(code)
-            w.say(f'`{path}` has {len(lines)} lines. ' + (f'The main parts are {", ".join(found[:4])}. ' if found else '') + 'Nothing there needs a change for what we are doing.')
+            found, extra = names(code), ''
+            if found and found_so_far < FOUND * i / len(s['turns']):
+                found_so_far += 1
+                said, question, answer = FINDINGS[found_so_far % len(FINDINGS)](r, path, found[0])
+                extra = ' ' + said.format(answer)
+                s['facts'].append(dict(id=f'n{found_so_far}', group='finding', turn=i, kind='reference', question=question.format(p=f'{project}/{path}'), expected=answer, must=[answer.split()[-1]], values=[]))
+            w.say(f'`{path}` has {len(lines)} lines. ' + (f'The main parts are {", ".join(found[:4])}. ' if found else '') + 'Nothing there needs a change for what we are doing.' + extra)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, w.sid + '.jsonl'), 'w') as f:
         for row in w.rows:
