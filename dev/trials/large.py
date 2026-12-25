@@ -72,9 +72,9 @@ def play(engine, size, seed, arm, commit):
         # A resumed session has nothing to ask on the side about until it has answered once.
         session.turn('Back again. Reply with just OK.', limit=1500)
         hidden = run.hidden(facts)
-        r = session.trial('1', dict(hidden=hidden, once=True, maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
+        r = session.trial('1', dict(hidden=hidden, once=True, perRequest=run.PER_REQUEST[engine], maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
         out.update(calls=[{k: v for k, v in c.items() if k != 'text'} for c in r.get('calls', [])], model=r.get('model'), compact=r.get('compact'), measured=r.get('measured'),
-                   note=r.get('note'), own=(r.get('after1') or {}).get('score'), problems=r.get('badReplies', []) + r.get('mapProblems', []))
+                   note=r.get('note'), own=(r.get('after1') or {}).get('score'), problems=r.get('badReplies', []) + r.get('mapProblems', []), skipped=r.get('skipped', 0))
         if not r.get('measured') and not ARMS[arm].get('bare'):
             # Why there is no map: worth seeing in full.
             out['replies'] = [c['text'] for c in r.get('calls', []) if c['tag'] == 'map']
@@ -86,7 +86,7 @@ def play(engine, size, seed, arm, commit):
         quizzes = {'before': r['hiddenBefore'], 'after': r['hiddenAfter1']}
         if r.get('note'):
             session.turn('Thanks. Reply with just OK.')
-            again = session.trial('1-restored', dict(hidden=hidden, only=True))
+            again = session.trial('1-restored', dict(hidden=hidden, only=True, perRequest=run.PER_REQUEST[engine]))
             quizzes['restored'] = again['hiddenRestored']
             out['calls'] += [{k: v for k, v in c.items() if k != 'text'} for c in again.get('calls', [])]
         out['groups'] = [f['group'] for f in facts]
