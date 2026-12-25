@@ -62,7 +62,6 @@ let loggedNoData = false
 
 // ---- small readers ----
 
-
 async function fillOf($: any): Promise<number | null> {
   try {
     const usage = await $.session.usage({ breakdown: 'summary' })
