@@ -26,11 +26,16 @@ def run(*cmd, cwd=ROOT, timeout=600, env=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def gh(path):
-    r = run('gh', 'api', '--paginate', f'repos/{path}', timeout=60)
+def gh(path, *more):
+    r = run('gh', 'api', *more, f'repos/{path}', timeout=60)
     if r.returncode:
         raise RuntimeError(r.stderr.strip().split('\n')[-1][:150])
     return json.loads(r.stdout)
+
+
+def gh_all(path):
+    """Every page of a list."""
+    return [x for page in gh(path, '--paginate', '--slurp') for x in page]
 
 
 def number(v):
@@ -66,9 +71,9 @@ def claude_code():
 
 def alerts():
     for kind, name in (('dependabot/alerts', 'dependency alert'), ('secret-scanning/alerts', 'secret alert')):
-        for a in gh(f'{REPO}/{kind}?state=open'):
+        for a in gh_all(f'{REPO}/{kind}?state=open'):
             found[f'{kind}-{a["number"]}'] = f'{name} {a["number"]}: {a.get("secret_type_display_name") or a.get("security_advisory", {}).get("summary")}'
-    for a in gh(f'{REPO}/security-advisories?per_page=50'):
+    for a in gh_all(f'{REPO}/security-advisories?per_page=50'):
         if a['state'] in ('triage', 'draft'):
             found[f'advisory-{a["ghsa_id"]}-{a["state"]}'] = f'private security report {a["ghsa_id"]} ({a["severity"]}): needs an answer'
 
@@ -101,10 +106,10 @@ def actions():
 
 
 def repository():
-    runs = gh(f'{REPO}/actions/runs?branch=main&status=completed&per_page=1')['workflow_runs']
-    if runs and runs[0]['conclusion'] != 'success':
+    runs = gh(f'{REPO}/actions/workflows/checks.yml/runs?branch=main&status=completed&per_page=1')['workflow_runs']
+    if runs and runs[0]['conclusion'] not in ('success', 'cancelled'):
         found[f'run-{runs[0]["id"]}'] = f'the last checks on main ended with {runs[0]["conclusion"]}: {runs[0]["html_url"]}'
-    for i in gh(f'{REPO}/issues?state=open'):
+    for i in gh_all(f'{REPO}/issues?state=open'):
         found[f'issue-{i["number"]}-{i["updated_at"]}'] = f'{"pull request" if "pull_request" in i else "issue"} {i["number"]}: {i["title"][:90]}'
 
 
