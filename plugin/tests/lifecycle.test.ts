@@ -528,6 +528,8 @@ test('a full cycle writes usage lines, and the marker word of the texts is not a
   for (const want of ['session_start', 'prepare_end', 'compact_end', 'quiz_end', 'restore_end', 'audit_end', 'tokens']) {
     expect(events).toContain(want)
   }
+  const tokLine = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'tokens')
+  expect(typeof tokLine?.cacheWrite).toBe('number')
   const quizLine = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'quiz_end')
   expect(quizLine.ok).toBe(true)
   expect(quizLine.score).toBe(75)
@@ -763,4 +765,21 @@ test('the session starts before the usage setup finishes', async ($: any, on: an
   const began = Date.now()
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   expect(Date.now() - began).toBeLessThan(250)
+})
+
+test('a failed preparation records its real time', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  // Every retry fork answers nothing; the line must still land.
+  for (let i = 0; i < 12; i++) {
+    for (const f of x.forks) f.none()
+    if ((x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').includes('prepare_end')) break
+    await tick(100)
+  }
+  await until(() => (x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').includes('prepare_end'), 'the prepare line')
+  const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
+  const prep = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'prepare_end')
+  expect(prep.ok).toBe(false)
+  expect(typeof prep.ms).toBe('number')
 })
