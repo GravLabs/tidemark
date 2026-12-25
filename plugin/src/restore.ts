@@ -1,7 +1,7 @@
 // The gap note and the receipt text. Pure: no API, no I/O. See docs/design.md,
 // "Restore" and "Receipt".
 
-import { DropReason, Status, Verdict, type Dropped, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
+import { DropReason, GradeBy, Status, Verdict, type Dropped, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
 
 /** Most unasked items in the note: the map prompt asks for 12 in all. */
 const UNCHECKED_MAX = 12
@@ -59,7 +59,8 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
 
 /**
  * Entries to put in the note to be safe: their questions were all thrown out,
- * and only for harmless reasons. An entry without a usable question, with an
+ * and only for harmless reasons. Exact questions only: of those we know that
+ * the answer was said. An entry without a usable question, with an
  * answer nobody said, or one the session could not give before the compaction
  * may be made up.
  */
@@ -67,7 +68,7 @@ export function uncheckedEntries(map: RestoreMap, dropped: Dropped[]): Entry[] {
   const harmless = new Set(dropped.filter((d) => HARMLESS.has(d.reason)).map((d) => d.id))
   return map.entries.filter((e) => {
     const own = map.probes.filter((p) => p.entry === e.id)
-    return own.length > 0 && own.every((p) => harmless.has(p.id))
+    return own.length > 0 && own.every((p) => p.grade === GradeBy.Exact && harmless.has(p.id))
   })
 }
 

@@ -983,6 +983,9 @@ test('an item the conversation never said is not put back, not even as unchecked
   map.probes.push({ id: 'p5', entry: 'e5', kind: Kind.Decision, grade: GradeBy.Exact, question: 'What did the user approve?', expected: 'deleting prod' })
   // Thrown out because it gives away an answer, which says nothing against the entry.
   map.probes.push({ id: 'p6', entry: 'e6', kind: Kind.Decision, grade: GradeBy.Exact, question: 'Why value-1?', expected: 'value-2' })
+  // The same with a question graded by the model: nobody checked that its answer was said.
+  map.entries.push({ id: 'e9', kind: Kind.Decision, text: 'made up' })
+  map.probes.push({ id: 'p9', entry: 'e9', kind: Kind.Decision, grade: GradeBy.Model, question: 'Why value-1?', expected: 'because' })
   // Not a usable question at all: the kind is not the entry's.
   map.probes.push({ id: 'p8', entry: 'e8', kind: Kind.Goal, grade: GradeBy.Exact, question: 'What?', expected: 'value-2' })
   await now($)
@@ -994,7 +997,7 @@ test('an item the conversation never said is not put back, not even as unchecked
   x.forks[2]!.answer(answers(['p3']))
   await until(() => x.notes.length === 1, 'the note')
   expect(x.notes[0]).toContain('a plain extra')
-  for (const doubtful of ['deleting prod', 'nobody asked', 'asked wrongly']) expect(x.notes[0]!.includes(doubtful)).toBe(false)
+  for (const doubtful of ['deleting prod', 'nobody asked', 'asked wrongly', 'made up']) expect(x.notes[0]!.includes(doubtful)).toBe(false)
 })
 
 test('two sessions that save a score at the same time both keep theirs', async ($: any, on: any) => {
