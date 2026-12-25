@@ -63,7 +63,8 @@ async function measure($: any, cfg: any): Promise<void> {
   const talk = JSON.stringify(await $.session.messages({ as: 'api' }))
   let kept: any[] = []
   let problem: string | undefined
-  for (let i = 0; i < 2 && !rec.map; i++) {
+  // bare: only the compaction and the hidden questions, without the plugin's part.
+  for (let i = 0; i < 2 && !rec.map && !cfg.bare; i++) {
     const m: any = parseMap(await fork($, 'map', mapPrompt(problem)))
     if (!m.ok) { problem = 'The first reply did not parse: ' + m.error + '. Send the whole map again as JSON only.'; rec.mapProblems.push(m.error); continue }
     const v = validateProbes(m.value, talk)
@@ -79,9 +80,12 @@ async function measure($: any, cfg: any): Promise<void> {
   rec.kept = kept.map(p => p.id)
   rec.measured = kept.length >= 4
   await quiz($, 'hiddenBefore', cfg.hidden)
-  const c: any = await $.session.compact(cfg.instructions ? { instructions: cfg.instructions } : { instructions: 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.' })
+  // '' is Claude Code's own compaction, as a bare /compact; absent is the plugin's.
+  const ours = 'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
+  const from = await $.clock.now()
+  const c: any = await $.session.compact(cfg.instructions === '' ? {} : { instructions: cfg.instructions ?? ours })
   if (c.skip) throw new Error('compaction skipped: ' + c.skip)
-  rec.compact = { before: c.tokensBefore, after: c.tokensAfter, summary: c.messages[0]?.text, kept: c.messages.length - 1 }
+  rec.compact = { before: c.tokensBefore, after: c.tokensAfter, summary: c.messages[0]?.text, kept: c.messages.length - 1, ms: (await $.clock.now()) - from }
   await save($)
   for (const n of [1, 2]) {
     if (rec.measured) await quiz($, 'after' + n, kept)
