@@ -1,0 +1,26 @@
+{
+ "engines": {
+  "local": {
+   "large": {
+    "default": {
+     "after": 75,
+     "before": 94,
+     "final": 75,
+     "own": null,
+     "tokens": 410138,
+     "usd": null
+    },
+    "tidemark": {
+     "after": 83,
+     "before": 95,
+     "final": 91,
+     "own": 100,
+     "tokens": 410270,
+     "usd": null
+    }
+   },
+   "model": "Qwen4 35B-A3B, 8-bit, local"
+  }
+ },
+ "version": "0.1.2"
+}

@@ -34,7 +34,8 @@ class Engine(str, Enum):
 
 NAMES = {Engine.CLOUD: 'Sonnet 5.6', Engine.LOCAL: 'Qwen4 35B-A3B, 8-bit, local'}
 # As large as each model takes, with room for the questions and answers.
-LARGEST = {Engine.CLOUD: 950_000, Engine.LOCAL: 450_000}
+# In huge.py's own estimate: Sonnet 5.6 counts about 1.2 tokens for one of these, Qwen4 0.9.
+LARGEST = {Engine.CLOUD: 780_000, Engine.LOCAL: 450_000}
 # little-to-lose holds one fact, so its truth is only ever 0 or 100.
 REPAIR = [s for s in SCENARIOS if s != 'little-to-lose']
 OURS = {'map', 'findings', 'before', 'after1'}

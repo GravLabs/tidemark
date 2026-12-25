@@ -44,8 +44,13 @@ def dollars(input=0, write=0, cached=0, output=0):
     return (input * PRICE['input'] + write * PRICE['write'] + cached * PRICE['cached'] + output * PRICE['output']) / 1e6
 
 
+# How many tokens Sonnet 5.6 counts for one of ours in huge.py, measured.
+REAL = 1.2
+
+
 def expected(size, arm):
     """What one session should cost, and the most it could: when nothing is ever read from the cache."""
+    size = int(size * REAL)
     small = dict(write=30_000, output=40_000)
     return dollars(write=size + small['write'], cached=size * READS[arm], output=small['output']), dollars(write=(size + small['write']) * (READS[arm] + 1), output=small['output'])
 
@@ -72,7 +77,7 @@ def play(engine, size, seed, arm, commit):
         # A resumed session has nothing to ask on the side about until it has answered once.
         session.turn('Back again. Reply with just OK.', limit=1500)
         hidden = run.hidden(facts)
-        r = session.trial('1', dict(hidden=hidden, once=True, perRequest=run.PER_REQUEST[engine], maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
+        r = session.trial('1', dict(hidden=hidden, once=True, perRequest=run.PER_REQUEST[engine], maxFresh=int(size * REAL) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
         out.update(calls=[{k: v for k, v in c.items() if k != 'text'} for c in r.get('calls', [])], model=r.get('model'), compact=r.get('compact'), measured=r.get('measured'),
                    note=r.get('note'), own=(r.get('after1') or {}).get('score'), problems=r.get('badReplies', []) + r.get('mapProblems', []), skipped=r.get('skipped', 0))
         if not r.get('measured') and not ARMS[arm].get('bare'):
@@ -106,8 +111,9 @@ def play(engine, size, seed, arm, commit):
             subprocess.run(['rm', '-r', '--', folder], capture_output=True)
     out.update(seconds=round(time.time() - began), estimate=info.get('estimate'))
     if engine == 'cloud':
-        # The compaction itself is not among the counted requests: one more read, and its summary.
-        out['usd'] = round(spent(out.get('calls', [])) + dollars(cached=size, output=6000), 2)
+        # Not among the counted requests: the first turn, which stores the session, and the compaction, one more read with its summary.
+        real = (out.get('compact') or {}).get('before') or int(size * REAL)
+        out['usd'] = round(spent(out.get('calls', [])) + dollars(write=real, cached=real, output=6000), 2)
     return out
 
 
