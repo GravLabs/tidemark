@@ -21,11 +21,22 @@ from truth import score, verdict
 
 # Claude Code's own compaction, and the same session with TIDEMARK.
 ARMS = {'default': dict(instructions='', bare=True), 'tidemark': dict(instructions=OURS, restore=True)}
+# Instructions alone, to find better ones.
+FINDINGS = ' Keep every finding made along the way too, in a list, each with its file and exact value, even when nobody acted on it.'
+WORDINGS = {
+    'ours': OURS,
+    'findings': OURS + FINDINGS,
+    'only-findings': FINDINGS.strip(),
+    'exact': OURS + ' Copy names, numbers, file paths, commands and table rows exactly.',
+    'sections': 'Write these sections: Goal. Rules the user set. Decisions and why. Ruled out and why. Findings along the way, each with its file and exact value, even when '
+                'nobody acted on it. Exact values: names, numbers, paths, commands, tables. Open questions. Next step.',
+}
+ARMS.update({k: dict(instructions=v, bare=True) for k, v in WORDINGS.items()})
 # US dollars for a million tokens, Sonnet 5.6, 2026-12-25: https://platform.claude.com/docs/en/about-claude/pricing
 # Claude Code may keep its cache for an hour, so writes count at that higher price.
 PRICE = dict(input=2.0, write=4.0, cached=0.10, output=10.0)
 # Requests over the whole session before the compaction: the questions in four parts, and for TIDEMARK the map and its answers.
-READS = {'default': 5, 'tidemark': 8}
+READS = {arm: 8 if arm == 'tidemark' else 5 for arm in ARMS}
 
 
 def dollars(input=0, write=0, cached=0, output=0):
@@ -100,14 +111,14 @@ def kept(r, quiz, findings):
 
 def report(path):
     rows = [json.loads(l) for l in open(path)]
-    print(f'{"engine":7} {"session":>9} {"arm":9} {"n":>2} {"before":>7} {"after":>6} {"repaired":>9} {"findings: before/after/repaired":>32} {"own score":>10} {"early/middle/late":>18} {"compaction":>11} {"in all":>7} {"cost":>7}')
+    print(f'{"engine":7} {"session":>9} {"arm":13} {"n":>2} {"before":>7} {"after":>6} {"repaired":>9} {"findings: before/after/repaired":>32} {"own score":>10} {"early/middle/late":>18} {"compaction":>11} {"in all":>7} {"cost":>7}')
     ok = [r for r in rows if not r.get('error')]
     for k in dict.fromkeys((r['engine'], r['size'], r['arm']) for r in ok):
         rs = [r for r in ok if (r['engine'], r['size'], r['arm']) == k]
         third = [round(mean([score(r['after'][len(r['after']) * i // 3:len(r['after']) * (i + 1) // 3]) for r in rs])) for i in range(3)]
         real = mean([r['compact']['before'] for r in rs])
         cell = lambda v, w, p=1: f'{v:>{w}.{p}f}' if v is not None else ' ' * (w - 1) + '-'
-        print(f"{k[0]:7} {round(real):>9,} {k[2]:9} {len(rs):>2} {cell(mean([kept(r, 'before', False) for r in rs]), 7)} {cell(mean([kept(r, 'after', False) for r in rs]), 6)} "
+        print(f"{k[0]:7} {round(real):>9,} {k[2]:13} {len(rs):>2} {cell(mean([kept(r, 'before', False) for r in rs]), 7)} {cell(mean([kept(r, 'after', False) for r in rs]), 6)} "
               f"{cell(mean([kept(r, 'restored', False) for r in rs]), 9)} {'/'.join(cell(mean([kept(r, q, True) for r in rs]), 1, 0).strip() for q in ('before', 'after', 'restored')):>32} {cell(mean([r['own'] for r in rs]), 10, 0)} {'/'.join(map(str, third)):>18} "
               f"{cell(mean([r['compact'].get('ms', 0) / 1000 for r in rs]), 10, 0)}s {cell(mean([r['seconds'] for r in rs]), 6, 0)}s " + (f"${mean([r['usd'] for r in rs]):>6.2f}" if 'usd' in rs[0] else '      -'))
     for r in rows:
@@ -125,7 +136,7 @@ def main():
         a.add_argument('--engine', choices=['local', 'cloud'], required=True)
         a.add_argument('--size', nargs='+', type=int, required=True)
         a.add_argument('--seed', nargs='*', type=int, default=[0])
-        a.add_argument('--arm', nargs='*', default=list(ARMS), choices=list(ARMS))
+        a.add_argument('--arm', nargs='*', default=['default', 'tidemark'], choices=list(ARMS))
         a.add_argument('--commit', default='HEAD')
         a.add_argument('--max-usd', type=float, default=0, help='the most all cloud sessions in the results file may cost together')
         a.add_argument('--out', required=what == 'run')

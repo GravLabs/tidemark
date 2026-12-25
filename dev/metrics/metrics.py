@@ -234,7 +234,7 @@ def main():
         for e in Engine:
             for part, (out, cmd) in suite(e, version()).items():
                 print(e.value, part, f'{len(rows(out))} of {NEED[part]} done:', ' '.join(cmd[1:]).replace(ROOT + '/', ''))
-        print('largest cloud sessions: about $%.2f' % sum(large.expected(LARGEST[Engine.CLOUD], arm)[0] for arm in large.ARMS))
+        print('largest cloud sessions: about $%.2f' % sum(large.expected(LARGEST[Engine.CLOUD], arm)[0] for arm in ('default', 'tidemark')))
     elif a.what == 'run':
         measure(a.engine, a.part)
     elif a.what == 'checks':
