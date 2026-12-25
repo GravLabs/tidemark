@@ -57,7 +57,7 @@ each in the new summary and puts back the ones that are missing, marked as not c
   <img src="docs/results-light.svg" alt="What the session still knew, before and after putting lost items back. Sonnet 5.6: brief summary 92 to 95, poor summary 23 to 97. Qwen4, local: brief summary 84 to 93, poor summary 50 to 95.">
 </picture>
 
-In our trials, the score was typically within 3 to 5 points of what the session really still knew. After deliberately
+In our trials, the score was on average within 2 to 7 points of what the session really still knew. After deliberately
 poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 35B-A3B (8-bit, run locally).
 
 - **In a session of 940,000 tokens** on Sonnet 5.6, Claude Code alone kept 86 of 100 planted facts and nearly all of what the person

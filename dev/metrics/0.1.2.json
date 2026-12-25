@@ -1,4 +1,14 @@
 {
+ "checks": {
+  "claude": [
+   "2.1.357",
+   "2.1.358"
+  ],
+  "findings": 0,
+  "session": 10,
+  "sessionFailed": 0,
+  "unit": 266
+ },
  "engines": {
   "cloud": {
    "large": {
@@ -21,7 +31,22 @@
      "usd": 5.05
     }
    },
-   "model": "Sonnet 5.6"
+   "long": {
+    "default": 97,
+    "ours+T": 100
+   },
+   "model": "Sonnet 5.6",
+   "repair": {
+    "compactions": 16,
+    "measured": 100.0,
+    "normal": 100,
+    "off": 2,
+    "output": 1807.3,
+    "poor": 24.8,
+    "repaired": 99.4,
+    "requests": 4,
+    "seconds": 10.2
+   }
   },
   "local": {
    "large": {
@@ -44,7 +69,22 @@
      "usd": null
     }
    },
-   "model": "Qwen4 35B-A3B, 8-bit, local"
+   "long": {
+    "default": 100,
+    "ours+T": 100
+   },
+   "model": "Qwen4 35B-A3B, 8-bit, local",
+   "repair": {
+    "compactions": 16,
+    "measured": 100.0,
+    "normal": 100,
+    "off": 6.8,
+    "output": 3647.6,
+    "poor": 51.1,
+    "repaired": 96.8,
+    "requests": 4.1,
+    "seconds": 17.0
+   }
   }
  },
  "version": "0.1.2"
