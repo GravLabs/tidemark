@@ -10,11 +10,11 @@ const ITEM_MAX = 600
 
 /**
  * Model-written text made safe to show or put back: one line, no control
- * characters (a terminal obeys them), and not endless.
+ * characters (a terminal obeys them), nothing invisible (a person could not
+ * see what the model reads), and not endless.
  */
 export function plain(text: string, max = ITEM_MAX): string {
-  // eslint-disable-next-line no-control-regex
-  const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/ {2,}/g, ' ').trim()
+  const line = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}+/gu, '').replace(/ {2,}/g, ' ').trim()
   return line.length > max ? line.slice(0, max - 1) + '…' : line
 }
 
@@ -52,6 +52,16 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
   }
   if (mapPath) lines.push('Full map: ' + mapPath)
   return lines.join('\n')
+}
+
+/**
+ * Entries no kept question tests, to put in the note to be safe. Not the ones
+ * there is reason to doubt: their answer was never said, or the session could
+ * not give it before the compaction either.
+ */
+export function uncheckedEntries(map: RestoreMap, kept: Probe[], doubtful: ReadonlySet<string>): Entry[] {
+  const tested = new Set(kept.map((p) => p.entry))
+  return map.entries.filter((e) => !tested.has(e.id) && !doubtful.has(e.id))
 }
 
 /** The one short line shown to the person at the end. */

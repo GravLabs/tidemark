@@ -85,7 +85,7 @@ On the user's machine, in the plugin's own data folder and never in the project:
 <project>/scores.jsonl                 one line per compaction
 ```
 
-Text goes through `$.session.redact` before it is written. The newest 20
+Every text goes through `$.session.redact` before it is put into JSON, since a key behind an escaped line break is not recognized. The newest 20
 cycles per project are kept. Nothing is sent anywhere except the session's own model provider.
 
 Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
@@ -154,7 +154,7 @@ compacting earlier raises the score. Fill and score are both logged, so we can c
 | Person starts typing | Wait. If already compacting, their draft is kept (tested). |
 | Quiz runs against the old transcript, giving a false 100 | Compare the quiz's input tokens with the before and after sizes. If it matches "before", discard and retry after the next response. |
 | Automatic compaction in the middle of a turn | Quiz after the first response that follows. If tools have already run, mark the score `late` and leave it out of the trend. |
-| Compaction itself fails | Discard the map, which the next turn makes out of date. Try again after another normal turn. |
+| Compaction itself fails | Discard the map, which the next turn makes out of date. Try again after another normal turn. After two failures in a row, automatic starts stop until one works or `/tidemark on`. |
 | Restore note or audit fails | Record the score, with the receipt marked `PARTIAL`. |
 | Grader fails | Record exact results only, mark `partly graded`, leave out of the trend. |
 | Another plugin or company policy bypasses our hook | Detect that a compaction happened without us, record `unmeasured`. |

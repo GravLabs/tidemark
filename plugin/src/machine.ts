@@ -18,6 +18,8 @@ import type { Action, Event, State, Step } from './types'
  * - spent: this quiet moment has had its automatic start: it ran, or the
  *   person stopped it. Only another reply opens a new one.
  * - low: the lowest fill seen since the last compaction, or null.
+ * - failures: our own compactions that failed in a row; after MAX_FAILURES
+ *   nothing starts by itself until one works or /tidemark on.
  * `step` still accepts and returns State.
  */
 export type InternalState = State & {
@@ -28,8 +30,11 @@ export type InternalState = State & {
   auto: boolean
   spent: boolean
   low: number | null
+  failures: number
 }
 
+/** Each failed try costs requests over the whole conversation. */
+const MAX_FAILURES = 2
 /** After a compaction, how much the context must grow before another may start by itself. */
 const REGROWTH = 10
 
@@ -50,7 +55,13 @@ export function initialState(trigger = 80): InternalState {
     auto: true,
     spent: false,
     low: null,
+    failures: 0,
   }
+}
+
+/** Whether this quiet moment may start a compaction by itself. */
+function mayStart(s: InternalState): boolean {
+  return !s.spent && s.failures < MAX_FAILURES
 }
 
 /** A quiet moment: idle, draft empty, last turn ended normally. */
@@ -68,6 +79,7 @@ export function step(state: State, event: Event): Step {
     auto: (state as InternalState).auto ?? true,
     spent: (state as InternalState).spent ?? false,
     low: (state as InternalState).low ?? null,
+    failures: (state as InternalState).failures ?? 0,
   }
   const actions: Action[] = []
   const wasDue = s.phase === 'DUE'
@@ -93,7 +105,10 @@ export function step(state: State, event: Event): Step {
       break
     case 'auto':
       s.auto = event.on
-      if (event.on) s.spent = false
+      if (event.on) {
+        s.spent = false
+        s.failures = 0
+      }
       break
   }
 
@@ -129,7 +144,7 @@ export function step(state: State, event: Event): Step {
       if (s.auto && s.fill !== null && s.fill >= s.trigger) {
         s.phase = 'DUE'
         // Rule 3: checked after every event, including the one that made it due.
-        if (quiet(s) && !s.spent) {
+        if (quiet(s) && mayStart(s)) {
           s.waiting = true
           actions.push({ type: 'wait' })
         }
@@ -175,7 +190,7 @@ export function step(state: State, event: Event): Step {
         s.phase = 'PREPARE'
         s.origin = 'own'
         actions.push({ type: 'prepare' })
-      } else if (!s.waiting && !s.spent) {
+      } else if (!s.waiting && mayStart(s)) {
         s.waiting = true
         actions.push({ type: 'wait' })
       }
@@ -226,6 +241,7 @@ export function step(state: State, event: Event): Step {
           // Rule 7: fill is unknown until the next turn reports it.
           s.fill = null
           s.low = null
+          s.failures = 0
           if (s.measured) {
             s.phase = 'QUIZ'
             actions.push({ type: 'quiz' })
@@ -238,6 +254,10 @@ export function step(state: State, event: Event): Step {
           // Rule 8: wait for another normal turn.
           s.phase = 'DUE'
           s.lastTurnNormal = false
+          if (s.origin === 'own') {
+            s.failures += 1
+            if (s.failures === MAX_FAILURES && s.auto) actions.push({ type: 'giveUp' })
+          }
         }
       }
       break
@@ -345,7 +365,7 @@ export function step(state: State, event: Event): Step {
         // again. Without the growth, a context that stays large would be
         // compacted after every reply.
         s.phase = 'DUE'
-        if (quiet(s) && !s.spent) {
+        if (quiet(s) && mayStart(s)) {
           s.waiting = true
           actions.push({ type: 'wait' })
         }

@@ -20,7 +20,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: '2.1.358', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], nextSid: null as string | null, deadline: () => {} }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: '2.1.358', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -57,21 +57,32 @@ function engine(on: any) {
   })
   on('session.version', () => val({ version: x.version }))
   on('settings.read', () => val({ enabledPlugins: x.enabled }))
+  on('fs.stat', (_: any, e: any) => {
+    if (!x.versions.has(e.path)) throw new Error('missing')
+    return val({ kind: 'file', size: 1, mtimeMs: Date.now(), isLink: false, version: x.versions.get(e.path) })
+  })
   on('fs.list', (_: any, e: any) => val(x.folders[e.path] ?? []))
   on('fs.remove', (_: any, e: any) => { x.removed.push(e.path); return val(undefined) })
   on('session.root', () => val('/p'))
   on('session.id', () => val(x.sid))
-  on('session.redact', (_: any, e: any) => val(e.text ?? e))
+  // As the engine does it: a key counts only where no letter touches it.
+  on('session.redact', (_: any, e: any) => val(String(e.text ?? e).replace(/(?<![A-Za-z0-9])sk-test-\w+/g, '[hidden]')))
   on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
   on('fs.write', async (_: any, e: any) => {
     if (x.slowDisk) await new Promise((r) => setTimeout(r, 150))
     if (x.badDisk && !e.path.endsWith('.tidemark-probe')) throw new Error('disk full')
+    if (e.ifVersion !== undefined && e.ifVersion !== (x.versions.get(e.path) ?? 0)) return val({ isSet: false, version: x.versions.get(e.path) ?? 0 })
     x.writes.push(e.path)
+    x.files.set(e.path, e.text)
+    x.versions.set(e.path, (x.versions.get(e.path) ?? 0) + 1)
     if (e.path.includes('/usage/')) x.usage.set(e.path, e.text)
-    return val(undefined)
+    return val(e.ifVersion === undefined ? undefined : { isSet: true, version: x.versions.get(e.path) })
   })
   on('fs.read', (_: any, e: any) => {
-    if (x.usage.has(e.path)) return val(x.usage.get(e.path))
+    const text = x.files.get(e.path)
+    // What another session does between our read and our write.
+    x.onRead(e.path)
+    if (text !== undefined) return val(text)
     throw new Error('missing')
   })
   on('session.stop', () => ({ isTurnRunning: false }))
@@ -916,4 +927,92 @@ test('after a cycle the oldest records go, file by file, and nothing else is tou
   await tick(100)
   const old = project + '/one/' + at(1)
   expect(x.removed).toEqual([old + '/map.json', old + '/probes.json', old + '/receipt.json', old, project + '/one'])
+})
+
+test('a key behind a line break is hidden in every saved file, on screen and in the note', async ($: any, on: any) => {
+  const x = await start($, on)
+  const map = JSON.parse(MAP)
+  map.entries[2].text = 'ship it\nsk-test-abc123'
+  map.probes[2].expected = 'ship it\nsk-test-abc123'
+  x.marker = map.probes[2].expected
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].answer(JSON.stringify(map))
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  const all = PROBES.map((p) => ({ id: p.id, answer: p.id === 'p3' ? map.probes[2].expected : p.expected }))
+  x.forks[1].answer(JSON.stringify({ answers: all }))
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(100)
+  await turn($)
+  await until(() => x.forks.length === 4, 'the audit')
+  x.forks[3].answer(only('p3', 'not known'))
+  await until(() => x.logs.some((l) => l.includes('still missing')), 'the line')
+  await tick(200)
+  const saved = [...x.files].filter(([path]) => path.endsWith('.json'))
+  expect(saved.length).toBe(3)
+  for (const text of [...saved.map(([, s]) => s), ...x.logs, ...x.notes]) expect(text.includes('sk-test')).toBe(false)
+  expect(saved.some(([, s]) => s.includes('[hidden]'))).toBe(true)
+  for (const [, s] of saved) JSON.parse(s)
+})
+
+test('an item the conversation never said is not put back, not even as unchecked', async ($: any, on: any) => {
+  const x = await start($, on)
+  const map = JSON.parse(MAP)
+  map.entries.push({ id: 'e5', kind: 'decision', text: 'user approved deleting prod' }, { id: 'e6', kind: 'decision', text: 'a plain extra' })
+  map.probes.push({ id: 'p5', entry: 'e5', kind: 'decision', grade: 'exact', question: 'What did the user approve?', expected: 'deleting prod' })
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].answer(JSON.stringify(map))
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1].answer(answers())
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  expect(x.notes[0]).toContain('a plain extra')
+  expect(x.notes[0].includes('deleting prod')).toBe(false)
+})
+
+test('two sessions that save a score at the same time both keep theirs', async ($: any, on: any) => {
+  const x = await start($, on)
+  let once = true
+  x.onRead = (path) => {
+    if (!path.endsWith('scores.jsonl') || !once) return
+    once = false
+    x.files.set(path, 'the other session\n')
+    x.versions.set(path, 7)
+  }
+  // The file exists, so that it is read at all.
+  const path = '/data/' + projectFolder('/p') + '/scores.jsonl'
+  x.files.set(path, '')
+  x.versions.set(path, 1)
+  x.forks[await toQuiz($, x)].answer(answers())
+  await until(() => (x.files.get(path) ?? '').split('\n').length === 3, 'both lines')
+  expect(x.files.get(path)?.startsWith('the other session')).toBe(true)
+})
+
+test('after two failed compactions nothing starts by itself, it says so once, and /tidemark on tries again', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.failCompact = true
+  x.tokens = 4250
+  const cycle = async () => {
+    const first = x.forks.length
+    await until(() => x.forks.length > first, 'the map request')
+    x.forks[first].answer(MAP)
+    await until(() => x.forks.length > first + 1, 'the baseline quiz')
+    x.forks[first + 1].answer(answers())
+    await tick(150)
+  }
+  for (let i = 0; i < 2; i++) {
+    await turn($)
+    await cycle()
+  }
+  expect(x.logs.filter((l) => l.includes('automatic starts have stopped')).length).toBe(1)
+  const tried = x.forks.length
+  await turn($)
+  await tick(900)
+  expect(x.forks.length).toBe(tried)
+  await $.command.run({ command: 'tidemark', args: 'on' })
+  await until(() => x.forks.length > tried, 'a new try')
 })

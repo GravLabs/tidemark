@@ -8,8 +8,21 @@ const CAP = 12
 
 const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
 
+/** No honest reply is longer; reading a huge one would hold up the person's prompts. */
+export const REPLY_MAX = 100_000
+/** Why a probe whose answer the conversation does not contain is dropped. */
+export const NOT_SAID = 'expected text not found in the conversation'
+
+/** The inside of the first closed code fence. By search, not by regex: that took minutes on an unclosed one. */
+function fenced(text: string): string | null {
+  const open = text.indexOf('```')
+  const close = open < 0 ? -1 : text.indexOf('```', open + 3)
+  return close < 0 ? null : text.slice(open + 3, close).replace(/^json/, '').trim()
+}
+
 /** Pull a JSON object out of bare JSON, a code fence, or surrounding prose. */
 export function extractJson(text: string): string | null {
+  if (text.length > REPLY_MAX) return null
   const trimmed = text.trim()
   const tryParse = (candidate: string): boolean => {
     try {
@@ -20,8 +33,8 @@ export function extractJson(text: string): string | null {
     }
   }
   if (tryParse(trimmed)) return trimmed
-  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fence && tryParse(fence[1])) return fence[1].trim()
+  const fence = fenced(trimmed)
+  if (fence !== null && tryParse(fence)) return fence
   // Try each '{' in turn until one yields a parseable object, so prose such
   // as "Using {x}: {...}" does not trap the scan on the first brace.
   // Not endlessly: each try reads to the end, so a reply full of braces would
@@ -162,8 +175,10 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
       dropped.push({ id: probe.id, reason: 'empty expected answer' })
       continue
     }
-    if (probe.grade === 'exact' && !conversation.includes(probe.expected)) {
-      dropped.push({ id: probe.id, reason: 'expected text not found in the conversation' })
+    // The conversation is JSON, where a quote, a backslash or a line break is escaped.
+    const said = [probe.expected, JSON.stringify(probe.expected).slice(1, -1)].some((s) => conversation.includes(s))
+    if (probe.grade === 'exact' && !said) {
+      dropped.push({ id: probe.id, reason: NOT_SAID })
       continue
     }
     if (probe.grade === 'exact' && /:\d+(-\d+)?$/.test(probe.expected)) {

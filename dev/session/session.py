@@ -22,6 +22,7 @@ Usage: session.py <command> [args]
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -33,7 +34,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 # The pinned build, or another one to check (the same variable as check.sh).
 CLAUDE = os.environ.get('TIDEMARK_CLAUDE') or os.path.expanduser('~/.local/share/claude/versions/2.1.357')
-MANIFEST = os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
+# In a folder of our own: anyone can plant a file at a fixed path in /tmp, and
+# stop deletes the folder the manifest names.
+MANIFEST = os.environ.get('TIDEMARK_MANIFEST') or os.path.join(os.path.expanduser('~/.cache/tidemark-dev'), 'session-run.json')
 TIMEOUT = 60
 
 
@@ -62,6 +65,7 @@ def manifest():
 
 
 def write_manifest(data):
+    os.makedirs(os.path.dirname(os.path.abspath(MANIFEST)), mode=0o700, exist_ok=True)
     # One step: write a temp file and rename, so a reader never sees half.
     # Every run also keeps its own file, named after its root, so concurrent
     # runs never overwrite each other's record.
@@ -98,6 +102,13 @@ def wait_for(predicate, what, timeout=TIMEOUT):
     fail('timed out waiting for ' + what)
 
 
+def remove_root(root):
+    # Only what start made, and only ours.
+    if re.fullmatch(r'/tmp/tidemark-session-[A-Za-z0-9_]{8}', root or '') and os.path.isdir(root) and not os.path.islink(root) \
+            and os.stat(root).st_uid == os.getuid():
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def cmd_start(plugin_dir=None, no_data=False):
     leftover = manifest()
     if leftover is not None:
@@ -110,7 +121,7 @@ def cmd_start(plugin_dir=None, no_data=False):
             except ProcessLookupError:
                 alive = False
         if not alive:
-            shutil.rmtree(leftover['root'], ignore_errors=True)
+            remove_root(leftover['root'])
             try:
                 os.remove(MANIFEST)
             except OSError:
@@ -331,7 +342,7 @@ def cmd_stop():
                     os.kill(m['api_pid'], signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    shutil.rmtree(m['root'], ignore_errors=True)
+    remove_root(m['root'])
     # Delete only our own manifest, never a newer run's.
     own = MANIFEST + '.' + os.path.basename(m['root'])
     try:

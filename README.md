@@ -63,10 +63,11 @@ poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and 
 
 ## Cost and privacy
 
-- **Cost:** each compaction adds a few requests to the model your session already uses. Two of them read the whole
-  conversation, mostly from the cache. They count against your plan or API bill.
+- **Cost:** each compaction adds a few requests to the model your session already uses. Two of them, or up to four when a
+  reply can't be used, read the whole conversation, mostly from the cache. They count against your plan or API bill.
 - **What is saved:** each compaction's map, questions, answers and score, in `~/.claude/plugins/data/tidemark-gravlabs`
-  on your computer, never in your project. They hold details from your conversation, after Claude Code's own redaction.
+  on your computer, never in your project. They hold details from your conversation. Claude Code's redaction hides
+  the keys and tokens it recognizes, which is not all of them.
   The newest 20 per project are kept and older ones are deleted. You can delete the folder at any time.
 - **What is sent:** nothing, except those requests to your session's own model provider.
 - **Usage recording is off by default.** If you turn it on, it keeps numbers and fixed words in a local file, never text
@@ -82,6 +83,7 @@ Found a security problem? See [SECURITY.md](https://github.com/GravLabs/tidemark
 | It never starts by itself | Type `/tidemark`. It shows whether automatic starts are off, and how full the context is |
 | "not tested on Claude Code ..." | A newer or older release than we tested. It usually works |
 | "... also manages compactions" | Another plugin does the same job. Use only one of them |
+| "automatic starts have stopped" | Two compactions in a row failed, often because another plugin refused them. `/tidemark on` tries again |
 | Anything else | `/tidemark off` stops it from starting by itself, and then [open an issue](https://github.com/GravLabs/tidemark/issues) |
 
 ## Settings

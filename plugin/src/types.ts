@@ -62,6 +62,8 @@ export type Action =
   | { type: 'audit' }
   /** Save the cycle's receipt and score. */
   | { type: 'record'; measured: boolean }
+  /** Say that automatic starts have stopped, because compactions keep failing. */
+  | { type: 'giveUp' }
 
 export type Step = { state: State; actions: Action[] }
 

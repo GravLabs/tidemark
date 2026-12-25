@@ -10,7 +10,8 @@ name="$(basename "$0")"
 export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
 S="python3 $HERE/session.py"
 
-cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
+COPY="$(mktemp -d /tmp/tidemark-gap-XXXXXX)" || exit 1
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "${COPY:?}"; }
 trap cleanup EXIT
 
 fail() { echo "gaptest: FAIL: $*"; exit 1; }
@@ -28,14 +29,14 @@ SLOW="$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d[
 REPLIES="$(cat "$HERE/replies-now.json")"
 
 # ---- G1: a fork that never answers ----
-rm -rf /tmp/gap-plugin && cp -r "$REPO/plugin" /tmp/gap-plugin && python3 - <<'EOF'
-import json
-p = '/tmp/gap-plugin/.claude-plugin/plugin.json'
+cp -r "$REPO/plugin" "$COPY/plugin" && python3 - "$COPY/plugin/.claude-plugin/plugin.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
 d = json.load(open(p))
 d['userConfig']['prepareBudgetMs']['default'] = 3000
 json.dump(d, open(p, 'w'), indent=2)
 EOF
-start /tmp/gap-plugin || fail "start G1"
+start "$COPY/plugin" || fail "start G1"
 $S set-replies "$HANG" || fail "replies G1"
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G1"
 $S wait-log "PROMPT-ONE" || fail "prompt one G1 never reached the API"
@@ -95,8 +96,8 @@ $S wait-log "PROMPT-ONE" || fail "prompt one G4 never reached the API"
 sleep 1
 $S say "/tidemark" || fail "tidemark alone G4"
 sleep 1
-$S show > /tmp/tidemark-g4-screen.txt || fail "screen G4"
-python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G4 || fail "G4 checks"
+$S show > "$COPY/screen.txt" || fail "screen G4"
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G4 "$COPY/screen.txt" || fail "G4 checks"
 echo "gaptest G4: PASS"
 $S stop || fail "stop after G4"
 

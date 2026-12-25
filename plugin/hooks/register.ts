@@ -5,9 +5,9 @@ import type { Register } from 'claude-code'
 import { initialState, step } from '../src/machine'
 import type { InternalState } from '../src/machine'
 import type { Action, Grade, Probe, RestoreMap } from '../src/types'
-import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
+import { NOT_SAID, mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
-import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain } from '../src/restore'
+import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain, uncheckedEntries } from '../src/restore'
 import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { recordDir, recordFiles, scoreLine, projectFolder, oldCycles, CYCLE_FILES } from '../src/store'
@@ -17,7 +17,6 @@ import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION
 
 const COMPACT_INSTRUCTIONS =
   'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
-const PREPARE_BUDGET_MS = 90000
 const INTERRUPTED = 'interrupted'
 const POLL_MS = 200
 const STALE_FRACTION = 0.95
@@ -30,6 +29,8 @@ type Cycle = {
   map: RestoreMap | null
   kept: Probe[]
   dropped: { id: string; reason: string }[]
+  /** Entries whose answer was never said, or not known before the compaction. */
+  doubtful: Set<string>
   baseline: Grade[] | null
   baselineTokens: number | null
   before: number | null
@@ -265,6 +266,7 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
       else await doQuiz($)
     } else if (action.type === 'restore') await doRestore($)
     else if (action.type === 'audit') await doAudit($)
+    else if (action.type === 'giveUp') $.ui.log('compacting failed twice, so automatic starts have stopped. /tidemark on tries again.')
     else if (action.type === 'record') {
       await doRecord($)
       // Nothing else sends recorded: the cycle must close even if the write
@@ -403,8 +405,8 @@ async function gradeAll($: any, probes: Probe[], answers: Record<string, string>
 }
 
 async function watchDraft($: any, my: number): Promise<void> {
-  const deadline = Date.now() + PREPARE_BUDGET_MS
-  while (Date.now() < deadline && cycleNo === my && S.phase === 'PREPARE') {
+  // As long as the preparation runs: typing has to cancel it to the end.
+  while (cycleNo === my && S.phase === 'PREPARE') {
     await feedQuiet($)
     await $.clock.sleep(POLL_MS)
   }
@@ -414,7 +416,7 @@ async function doPrepare($: any): Promise<void> {
   cycleNo += 1
   const my = cycleNo
   const mine: Cycle = {
-    n: my, map: null, kept: [], dropped: [], baseline: null, baselineTokens: null, before: null, after: null,
+    n: my, map: null, kept: [], dropped: [], doubtful: new Set(), baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
     restoreFailed: false, late: false, folder: '', deadlineFired: false, prepareRecorded: false, fill: S.fill,
@@ -493,6 +495,12 @@ async function doPrepare($: any): Promise<void> {
     cycle.baseline = grades
     const kept = dropFailedBaseline(validated.kept, grades)
     cycle.kept = kept
+    const good = new Set(kept.map((p) => p.id))
+    const neverSaid = new Set(validated.dropped.filter((d) => d.reason === NOT_SAID).map((d) => d.id))
+    const asked = new Set(validated.kept.map((p) => p.id))
+    cycle.doubtful = new Set(
+      map.probes.filter((p) => neverSaid.has(p.id) || (asked.has(p.id) && !good.has(p.id))).map((p) => p.entry),
+    )
     // The map must carry a goal and a next_step; the baseline only has to
     // leave at least four probes of any kind, so one partly right answer
     // about the goal no longer voids the whole measurement.
@@ -649,7 +657,7 @@ async function doRestore($: any): Promise<void> {
     }
     // Entries the map holds but no kept probe tests cannot be checked; when
     // something was lost they ride the note too, uncounted and unaudited.
-    const unchecked = (mine.map?.entries ?? []).filter((e) => !(mine.kept ?? []).some((p) => p.entry === e.id))
+    const unchecked = uncheckedEntries(mine.map, mine.kept, mine.doubtful)
     const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked)
     const redacted = await $.session.redact(note)
     if (cycle !== mine) return
@@ -710,7 +718,7 @@ async function doAudit($: any): Promise<void> {
       const names = mine.audit.missing
         .map((id) => plain(mine.map?.probes.find((p) => p.id === id)?.expected ?? id, 80))
         .join(', ')
-      $.ui.log('still missing: ' + names + '.')
+      $.ui.log(await $.session.redact('still missing: ' + names + '.'))
     }
     await run($, step(S, { type: 'audited' }))
   } catch {
@@ -748,22 +756,56 @@ async function buildReceipt($: any, mine: Cycle, status: Receipt['status']): Pro
   }
 }
 
+/**
+ * A value with every text in it redacted. Before it becomes JSON, never after:
+ * in JSON a line break is the letters \\n, and a key right behind one is no
+ * longer recognized.
+ */
+async function redacted<T>($: any, value: T): Promise<T> {
+  if (typeof value === 'string') return (await $.session.redact(value)) as T
+  if (Array.isArray(value)) return (await Promise.all(value.map((v) => redacted($, v)))) as T
+  if (typeof value !== 'object' || value === null) return value
+  const pairs = await Promise.all(Object.entries(value).map(async ([k, v]) => [k, await redacted($, v)] as const))
+  return Object.fromEntries(pairs) as T
+}
+
 /** Write map.json and probes.json and a receipt at the given status. */
 async function writeCycleFiles($: any, mine: Cycle, status: Receipt['status']): Promise<string> {
   const dir = await cycleDir($)
-  const receipt = await buildReceipt($, mine, status)
-  const files = recordFiles(mine.map ?? { entries: [], probes: [] }, mine.kept, receipt)
-  await $.fs.write(dir + '/map.json', await $.session.redact(files.mapJson))
-  await $.fs.write(dir + '/probes.json', await $.session.redact(files.probesJson))
-  await $.fs.write(dir + '/receipt.json', await $.session.redact(files.receiptJson))
+  const files = recordFiles(
+    await redacted($, mine.map ?? { entries: [], probes: [] }),
+    await redacted($, mine.kept),
+    await redacted($, await buildReceipt($, mine, status)),
+  )
+  await $.fs.write(dir + '/map.json', files.mapJson)
+  await $.fs.write(dir + '/probes.json', files.probesJson)
+  await $.fs.write(dir + '/receipt.json', files.receiptJson)
   return dir
+}
+
+/**
+ * Add a line to a file other sessions of this project may be adding to as
+ * well. $.fs has no append, so write only while nobody else has written.
+ */
+async function addLine($: any, path: string, line: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let version = 0
+    let prior = ''
+    try {
+      version = (await $.fs.stat(path)).version
+      prior = await $.fs.read(path)
+    } catch {
+      /* the first line */
+    }
+    if ((await $.fs.write(path, prior + line + '\n', { ifVersion: version })).isSet) return
+  }
 }
 
 /** Rewrite the receipt with the final status after the audit. */
 async function updateReceipt($: any, mine: Cycle, status: Receipt['status']): Promise<void> {
   const dir = await cycleDir($)
-  const receipt = await buildReceipt($, mine, status)
-  await $.fs.write(dir + '/receipt.json', await $.session.redact(JSON.stringify(receipt, null, 2)))
+  const receipt = await redacted($, await buildReceipt($, mine, status))
+  await $.fs.write(dir + '/receipt.json', JSON.stringify(receipt, null, 2))
 }
 
 async function doRecord($: any): Promise<void> {
@@ -793,25 +835,10 @@ async function doRecord($: any): Promise<void> {
     else status = 'KEPT'
     const dir = await writeCycleFiles($, mine, status)
     const scoresPath = dir.split('/').slice(0, -2).join('/') + '/scores.jsonl'
-    let prior = ''
-    try {
-      prior = await $.fs.read(scoresPath)
-    } catch {
-      prior = ''
-    }
-    await $.fs.write(scoresPath, prior + scoreLine({
-      n: mine.n,
-      status,
-      score: sc,
-      grades,
-      answers: mine.answers,
-      audit: mine.audit,
-      versions: { claudeCode: (await $.session.version()).version, model: await $.session.model() },
-      usage: { before: mine.before, after: mine.after, quizInput: null },
-      timings: { preparedMs: mine.preparedMs, compactedMs: mine.compactedMs, quizMs: mine.quizMs },
-      dropped: mine.dropped,
-      late: mine.late,
-    }) + '\n')
+    const line = scoreLine(await buildReceipt($, mine, status))
+    await addLine($, scoresPath, line).catch(() => {
+      /* the receipt has the score as well */
+    })
     lastScore = sc.score
     if (sc.score === null) $.ui.log(finalLine(null, 0))
     // Not awaited: tidying up never holds a cycle.
@@ -1132,8 +1159,9 @@ export const register: Register = (on, options: any) => {
     try {
       await run($, step(S, { type: 'foreignCompaction' }))
       // If the machine is in PREPARE, wait until it says letRun (or leaves
-      // PREPARE), at most 90 seconds.
-      const deadline = Date.now() + PREPARE_BUDGET_MS
+      // PREPARE). The preparation ends itself at the budget; the extra second
+      // is for a session where that failed.
+      const deadline = Date.now() + budgetMs + 1000
       while (S.phase === 'PREPARE' && Date.now() < deadline) await $.clock.sleep(100)
     } catch {
       /* the compaction runs either way */
