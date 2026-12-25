@@ -66,13 +66,13 @@ def play(engine, name, seed, kind, commit):
             if n > 1:
                 for text in WORK:
                     session.turn(text.format(a=2 * n - 1, b=2 * n))
-            r = session.trial(str(n), limit=900, ask=dict(hidden=hidden, instructions=SETS[kind].format(also=s['also']), restore=repair, bare=not repair))
+            r = session.trial(str(n), limit=900, ask=dict(hidden=hidden, instructions=SETS[kind].format(also=s['also']), restore=repair, bare=not repair, perRequest=run.PER_REQUEST[engine]))
             if r.get('error'):
                 raise RuntimeError(r['error'])
             keep = {k: r.get(k) for k in ('compact', 'hiddenBefore', 'hiddenAfter1', 'hiddenAfter2', 'measured', 'note')}
             if r.get('note'):
                 session.turn('Thanks. Reply with just OK.')
-                keep['hiddenRestored'] = session.trial(f'{n}-restored', dict(hidden=hidden, only=True)).get('hiddenRestored')
+                keep['hiddenRestored'] = session.trial(f'{n}-restored', dict(hidden=hidden, only=True, perRequest=run.PER_REQUEST[engine])).get('hiddenRestored')
             out['rounds'].append(keep)
             out['model'] = r.get('model')
     except Exception as e:

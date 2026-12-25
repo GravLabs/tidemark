@@ -163,6 +163,10 @@ class Session:
                     break
 
 
+# Questions in one request; see ask() in mod/hooks/register.ts.
+PER_REQUEST = {'local': 25, 'cloud': 70}
+
+
 def hidden(facts):
     # Numbered like the plugin's own probes: Sonnet copies the ids in the prompt's example (p1, p2) when ours differ.
     return [dict(id=f'p{i + 1}', entry=f['id'], kind=f['kind'], grade='model', question=f['question'], expected=f['expected']) for i, f in enumerate(facts)]

@@ -29,13 +29,25 @@ async function fork($: any, tag: string, prompt: string): Promise<string> {
   return r.isAnswered ? r.text : ''
 }
 
-// Many questions go in several requests, so that each reply stays short.
-const PER_REQUEST = 70
+// Many questions go in several requests, so that each reply stays short: a small model skips lines on a long answer sheet.
+let perRequest = 70
 async function ask($: any, tag: string, probes: any[]): Promise<any> {
-  if (probes.length <= PER_REQUEST) return askOnce($, tag, probes)
-  const parts = []
-  for (let i = 0; i < probes.length; i += PER_REQUEST) parts.push(await askOnce($, tag, probes.slice(i, i + PER_REQUEST)))
-  return parts.includes(null) ? null : Object.assign({}, ...parts)
+  if (probes.length <= perRequest) return askOnce($, tag, probes)
+  const all: any = {}
+  for (let i = 0; i < probes.length; i += perRequest) {
+    const part = probes.slice(i, i + perRequest)
+    const answers = await askOnce($, tag, part)
+    if (answers === null) return null
+    Object.assign(all, answers)
+    // A question without any answer was skipped, which is not the same as "not known": ask it once more.
+    const reply = rec.calls.at(-1).text as string
+    const skipped = part.filter((p) => !reply.includes(JSON.stringify(p.id)))
+    if (skipped.length > 0) {
+      rec.skipped = (rec.skipped ?? 0) + skipped.length
+      Object.assign(all, (await askOnce($, tag, skipped)) ?? {})
+    }
+  }
+  return all
 }
 
 // Two tries, as the plugin does.
@@ -69,7 +81,7 @@ async function grade($: any, tag: string, probes: any[], answers: any): Promise<
 async function quiz($: any, tag: string, probes: any[]): Promise<any> {
   const answers = await ask($, tag, probes)
   // The truth is graded by fixed rules anyway; for a long list the model's opinion is not worth its price.
-  const grades = answers && probes.length <= PER_REQUEST ? await grade($, tag, probes, answers) : null
+  const grades = answers && probes.length <= 70 ? await grade($, tag, probes, answers) : null
   rec[tag] = { answers, grades, score: grades ? score(grades).score : null }
   await save($)
   return rec[tag]
@@ -124,6 +136,7 @@ async function measure($: any, cfg: any): Promise<void> {
 async function go($: any, round: string): Promise<void> {
   const cfg = JSON.parse(await $.fs.read(OUT + '/ask-' + round + '.json'))
   maxFresh = cfg.maxFresh ?? 0
+  perRequest = cfg.perRequest ?? 70
   rec = { round, calls: [], badReplies: [], mapProblems: [], dropped: [] }
   try {
     if (cfg.only) await quiz($, 'hiddenRestored', cfg.hidden)
