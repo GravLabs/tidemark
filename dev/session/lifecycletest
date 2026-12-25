@@ -139,6 +139,7 @@ sleep 1
 # The command shows the score as soon as the quiz is graded, before the audit.
 $S say "/tidemark" || fail "tidemark alone run E"
 sleep 1
+$S show 40 | grep -q "Last score: 100 of 100" || fail "the command did not show the score before the next turn, run E"
 $S say "PROMPT-THREE audit turn" || fail "prompt three run E"
 $S wait-log "PROMPT-THREE" || fail "prompt three run E never reached the API"
 python3 "$HERE/check-result.py" "$TIDEMARK_MANIFEST" || fail "run E checks"
@@ -161,13 +162,14 @@ $S say "TOOL:Read /etc/hostname please" || fail "tool turn run F"
 sleep 2
 $S say "/tidemark" || fail "tidemark alone run F"
 sleep 1
+$S show 40 | grep -q "Last score: 75 of 100" || fail "the command did not show the score before the audit, run F"
 $S say "PROMPT-THREE audit turn" || fail "prompt three run F"
 $S wait-log "PROMPT-THREE" || fail "prompt three run F never reached the API"
 sleep 1
 $S say "PROMPT-FOUR audit turn" || fail "prompt four run F"
 $S wait-log "PROMPT-FOUR" || fail "prompt four run F never reached the API"
 sleep 1
-python3 "$HERE/check-late.py" "$TIDEMARK_MANIFEST" true "last score 75" || fail "run F checks"
+python3 "$HERE/check-late.py" "$TIDEMARK_MANIFEST" true || fail "run F checks"
 echo "lifecycletest run F: PASS"
 $S stop || fail "stop after run F"
 

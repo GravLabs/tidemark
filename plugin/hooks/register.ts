@@ -9,6 +9,7 @@ import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnsw
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
 import { gapNote, finalLine, auditOutcome, restoreDeniedLine } from '../src/restore'
 import { statusLine } from '../src/status'
+import { compactionPoint } from '../src/point'
 import { recordDir, recordFiles, scoreLine } from '../src/store'
 import type { Receipt } from '../src/store'
 
@@ -71,7 +72,7 @@ async function fillOf($: any): Promise<number | null> {
     if (tokens === null || threshold === null || threshold <= 0) return null
     // A percentage of the auto-compaction point, capped just below the
     // trigger until the automatic trigger is built.
-    return Math.min((tokens / threshold) * 100, S.trigger - 0.001)
+    return Math.min((tokens / compactionPoint(threshold, await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'))) * 100, S.trigger - 0.001)
   } catch {
     return null
   }
@@ -671,6 +672,15 @@ export const register: Register = (on, options: any) => {
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
     inHook = false
     return result
+  })
+
+  // A terminal raises session.stop for Esc only while a turn runs, and we work
+  // between turns. So listen for the key itself, and take it only while there
+  // is something of ours to cancel. Not awaited: a key waits 50 ms at most.
+  on('ui.key', { component: 'Prompt', key: 'escape' }, ($: any, e: any, next: any) => {
+    if (S.phase !== 'PREPARE' || S.origin !== 'own') return next(e)
+    void run($, step(S, { type: 'stopped' }))
+    return {}
   })
 
   on('session.stop', async ($: any, e: any, next: any) => {

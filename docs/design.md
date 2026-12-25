@@ -13,7 +13,8 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
 
 ## Owner decisions (all accepted as recommended)
 
-A fourth, on the number of probes, is under "Map and probe format".
+A fourth, on the number of probes, is under "Map and probe format". A fifth (2026-12-24): the automatic trigger is on by
+default, `/tidemark off` stops it, and it waits 20 seconds after a reply, with a short notice. Typing or Esc cancels it.
 
 1. **Ask for the map and questions in a side request, not in the chat.** The brief says to use `$.prompt.submit`. That
    would put the questions and answers in the transcript, where the summarizer would copy them, and the score would
@@ -169,8 +170,17 @@ API behaves. It says nothing yet about how good real questions, answers or score
 The built-in policy plugin did not load here because this is not a Team or Enterprise account. One prior-art project
 reports that it bypasses user hooks for compaction. We have not tested such an account.
 
-Still open: the exact data folder call, precomputed compactions, a prompt sent while compaction is running, and real
-model behaviour.
+**Where automatic compaction really starts** (measured by filling sessions until they compacted, five settings). Claude
+Code reports a point, `autoCompactThreshold`, which follows a fixed window but not a percentage
+(`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), although it obeys both. The real point is the lower of the reported one and that
+percentage of the usable window, which is the reported point plus 13,000 tokens. With 90% and a window of 1,000,000 it
+reports 967,000 and compacts at about 882,000. `src/point.ts` does this sum. The 13,000 is Claude Code's own margin on
+this version, so measure again on a new one.
+
+**Esc** reaches a plugin as `session.stop` only while a reply is running. Between replies, only `ui.key` hears it. The
+test kit cannot press keys, so `dev/session/esctest` does it in a real session.
+
+Still open: precomputed compactions, and a prompt sent while compaction is running.
 
 ## Prior art
 
