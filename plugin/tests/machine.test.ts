@@ -374,7 +374,7 @@ test('foreignCompaction in COMPACT changes nothing', () => {
 // ---- Meaningless events change nothing ----
 
 test('an event that means nothing in the phase returns the same state', () => {
-  const s = { ...initialState(), phase: 'PREPARE' as const, origin: 'own' as const }
+  const s = { ...initialState(), phase: 'PREPARE' as const, origin: 'own' as const, spent: true }
   const r = step(s, { type: 'compacted', ok: true })
   expect(r.state).toEqual(s)
   expect(r.actions).toEqual([])
@@ -473,9 +473,11 @@ for (const [name, event] of ENDS_THE_WAIT) {
   })
 }
 
-test('after a draft is gone, a new full wait starts; after Esc, only another normal turn starts one', () => {
+test('after a draft or Esc, only another reply starts a new wait', () => {
   const draft = step(waiting(), { type: 'quiet', idle: true, draftEmpty: false }).state
-  expect(step(draft, { type: 'quiet', idle: true, draftEmpty: true }).actions).toEqual([{ type: 'wait' }])
+  const empty = step(draft, { type: 'quiet', idle: true, draftEmpty: true })
+  expect(empty.actions).toEqual([])
+  expect(step(empty.state, { type: 'turnEnded', reason: 'answer', fill: 85 }).actions).toEqual([{ type: 'wait' }])
   const esc = step(waiting(), { type: 'stopped' }).state
   expect(step(esc, { type: 'quiet', idle: true, draftEmpty: true }).actions).toEqual([])
   expect(step(esc, { type: 'turnEnded', reason: 'answer', fill: 85 }).actions).toEqual([{ type: 'wait' }])
@@ -502,4 +504,61 @@ test('switched off: nothing starts by itself, a wait ends, and asking still work
   expect(turn.actions).toEqual([])
   expect(step(turn.state, { type: 'manual' }).actions).toEqual([{ type: 'prepare' }])
   expect(step(turn.state, { type: 'auto', on: true }).actions).toEqual([{ type: 'wait' }])
+})
+
+test('a prompt in the wait: a quiet reading taken just before it cannot bring the wait back', () => {
+  const s = step(waiting(), { type: 'promptSubmitted' }).state
+  const stale = step(s, { type: 'quiet', idle: true, draftEmpty: true })
+  expect(stale.state.phase).toBe('DUE')
+  expect(stale.actions).toEqual([])
+})
+
+test('a cancelled preparation of our own does not start again until another reply', () => {
+  const prep = step(waiting(), { type: 'waited' }).state
+  const draft = step(prep, { type: 'quiet', idle: true, draftEmpty: false })
+  expect(draft.actions).toEqual([{ type: 'cancelPrepare' }])
+  const empty = step(draft.state, { type: 'quiet', idle: true, draftEmpty: true })
+  expect(empty.actions).toEqual([])
+  expect(step(empty.state, { type: 'turnEnded', reason: 'answer', fill: 85 }).actions).toEqual([{ type: 'wait' }])
+})
+
+/** A finished cycle in a quiet session, before the first reply after it. */
+function finished(): State {
+  let s = step(waiting(), { type: 'waited' }).state
+  s = step(s, { type: 'prepared', ok: true }).state
+  s = step(s, { type: 'compacted', ok: true }).state
+  s = step(s, { type: 'quizGraded', ok: true, lost: 0 }).state
+  return step(s, { type: 'recorded', trigger: 80 }).state
+}
+const reply = (s: State, fill: number) => step(s, { type: 'turnEnded', reason: 'answer', fill })
+
+test('a context that stays large after a compaction is not compacted after every reply', () => {
+  let s = finished()
+  for (const fill of [84, 85, 88, 93]) {
+    const r = reply(s, fill)
+    expect(r.state.phase).toBe('COOL')
+    expect(r.actions).toEqual([])
+    s = r.state
+  }
+  // Ten points above the lowest reading, it is worth another go.
+  expect(reply(s, 94).actions).toEqual([{ type: 'wait' }])
+})
+
+test('the usual case: small after a compaction, and the next time at the trigger', () => {
+  const small = reply(finished(), 20)
+  expect(small.state.phase).toBe('WATCH')
+  expect(reply(small.state, 79).actions).toEqual([])
+  expect(reply(small.state, 80).actions).toEqual([{ type: 'wait' }])
+})
+
+test('the lowest reading counts from the last compaction, not from the start of the session', () => {
+  // This session began at 5 percent. After its compaction it only gets down to 84.
+  const early = step({ ...waiting(), low: 5 } as State, { type: 'waited' }).state
+  let s = step(early, { type: 'prepared', ok: true }).state
+  s = step(s, { type: 'compacted', ok: true }).state
+  s = step(s, { type: 'quizGraded', ok: true, lost: 0 }).state
+  s = step(s, { type: 'recorded', trigger: 80 }).state
+  const r = reply(s, 84)
+  expect(r.state.phase).toBe('COOL')
+  expect(r.actions).toEqual([])
 })

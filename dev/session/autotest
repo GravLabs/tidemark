@@ -30,7 +30,7 @@ json.dump(d, open(sys.argv[1], 'w'), indent=2)
 PY
 
 $S start "$COPY/plugin" >/dev/null || fail "start"
-$S set-replies "$(cat "$HERE/replies-now.json")" || fail "replies"
+$S set-replies "$(cat "$HERE/replies-life.json")" || fail "replies"
 $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one"
 $S wait-log "PROMPT-ONE" >/dev/null || fail "prompt one never reached the API"
 sleep 2
@@ -68,7 +68,7 @@ sleep 10
 [ "$(count fork)" = 0 ] || fail "it started although it is off"
 echo "autotest off: PASS"
 # Slower replies, so that the preparation can be seen.
-$S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=1500; print(json.dumps(d))")" || fail "slow replies"
+$S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-life.json')); d['delayMs']=1500; print(json.dumps(d))")" || fail "slow replies"
 $S say "/tidemark on" || fail "on"
 see "compacting in" || fail "no wait after on"
 $S set-tokens 9000 || fail "small again"
@@ -80,4 +80,19 @@ $S say "PROMPT-FOUR after" || fail "prompt four"
 $S wait-log "PROMPT-FOUR" >/dev/null || fail "prompt four never reached the API"
 sleep 11
 [ "$(count summarize)" = 1 ] || fail "it compacted again at 10 percent"
+echo "autotest whole cycle: PASS"
+
+# 4. A /compact typed during the wait: one compaction, prepared and measured.
+$S set-tokens 76000 || fail "tokens again"
+$S say "PROMPT-FIVE more work" || fail "prompt five"
+see "compacting in" || fail "no notice after the context grew again"
+$S set-tokens 9000 || fail "small after /compact"
+$S say "/compact" || fail "typed /compact"
+for _ in $(seq 100); do [ "$(count summarize)" = 2 ] && break; sleep 0.2; done
+[ "$(count summarize)" = 2 ] || fail "the typed /compact did not run"
+gone "compacting in" || fail "the notice stayed after /compact"
+$S say "PROMPT-SIX after it" || fail "prompt six"
+for _ in $(seq 100); do [ "$($S show 60 | grep -c "TIDEMARK: kept")" -ge 1 ] && $S show 12 | grep -q "TIDEMARK: kept" && break; sleep 0.2; done
+$S show 12 | grep -q "TIDEMARK: kept" || fail "no result line for the typed /compact"
+[ "$(count summarize)" = 2 ] || fail "want two compactions in all, saw $(count summarize)"
 echo "autotest: PASS"
