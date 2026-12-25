@@ -84,6 +84,7 @@ Found a security problem? See [SECURITY.md](https://github.com/GravLabs/tidemark
 | It never starts by itself | Type `/tidemark`. It shows whether automatic starts are off, and how full the context is |
 | "not tested on Claude Code ..." | A newer or older release than we tested. It usually works |
 | "... also manages compactions" | Another plugin does the same job. Use only one of them |
+| "has not answered anything yet" | After resuming or `/clear`, send one message before `/tidemark now` |
 | "automatic starts have stopped" | Two compactions in a row failed, often because another plugin refused them. `/tidemark on` tries again |
 | Anything else | `/tidemark off` stops it from starting by itself, and then [open an issue](https://github.com/GravLabs/tidemark/issues) |
 

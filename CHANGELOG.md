@@ -4,6 +4,8 @@
 
 - `/tidemark now the exact SQL` asks this one summary to keep that as well. The new setting "Also keep" does it for every
   compaction TIDEMARK starts. Both are added to TIDEMARK's own instructions.
+- `/tidemark now` before the first reply of a resumed session compacted without measuring. It now says to send one message
+  first.
 - An unknown word behind `/tidemark` says what there is, instead of showing the state.
 - A compaction in the first moment of a session is recorded too, when usage recording is on.
 - Under the hood: named values instead of fixed words in the code, one place for each step, and no type warnings.
