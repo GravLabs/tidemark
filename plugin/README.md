@@ -44,7 +44,7 @@ blocks a compaction.
 ## Does it work?
 
 In our trials, the score was typically within 3 to 5 points of what the session really still knew. After deliberately
-poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on a local model.
+poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 (8-bit, run locally).
 
 - Normal compactions lost almost nothing. The value is in noticing a bad one and repairing it.
 - What the list leaves out cannot be noticed or put back.
