@@ -32,4 +32,8 @@ it loads that way.
 - A change in behaviour changes `docs/design.md` in the same commit, and comes with a test that fails without it.
 - Anything about a key press or the screen needs a session test. The unit tests cannot press keys.
 - No runtime dependencies.
+- A fixed word that means something is an enum in `src/types.ts`, not a string in the code. The enum's values are in saved
+  files, so don't change them.
+- Say each thing in one place. Prefer sets and maps over nested searches.
+- No type warnings: `check.sh` fails on them.
 - Raise `version` in `plugin.json` and `PLUGIN_VERSION` in `src/usage.ts` together, and add to `CHANGELOG.md`.

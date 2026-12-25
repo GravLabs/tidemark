@@ -22,7 +22,10 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
 3. **An automatic compaction is never skipped.** Skipping near the hard limit left the test session stuck on "Context limit
    reached". The hook makes the map and then lets the compaction run.
 4. **One question for every map entry, up to 12.** What is not asked about cannot be found missing.
-5. **Automatic starts are on by default, with a 20-second notice.** Claude Code would compact a little later anyway. Typing
+5. **The person can add to the compaction instructions, not replace them.** A wish behind `/tidemark now` counts once, the
+   setting "Also keep" every time. Replacing ours could make every summary worse without anyone noticing. The map holds only
+   short items, so large things, such as exact SQL, can only survive in the summary.
+6. **Automatic starts are on by default, with a 20-second notice.** Claude Code would compact a little later anyway. Typing
    or Esc cancels it, and `/tidemark off` stops it for good.
 
 ## State machine
@@ -70,6 +73,7 @@ src/probes.ts                prompts, parsing, validation
 src/grade.ts                 exact match, grader prompt, score
 src/restore.ts               gap note and receipt
 src/store.ts                 records, and which old ones to delete
+src/instructions.ts          what we tell the summarizer, and what the person adds
 src/notices.ts               what to say at the start of a session
 src/status.ts, src/point.ts  the status line; the real compaction point
 src/usage.ts                 usage recording
@@ -88,7 +92,7 @@ On the user's machine, in the plugin's own data folder and never in the project:
 Every text goes through `$.session.redact` before it is put into JSON, since a key behind an escaped line break is not recognized. The newest 20
 cycles per project are kept. Nothing is sent anywhere except the session's own model provider.
 
-Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
+Commands: `/tidemark` (state, last score), `/tidemark now [what to keep as well]`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
 
 **Usage recording** (off by default). One line per event in
 `usage/<hashed session id>.jsonl` in the same data folder: start, wait, preparation, compaction, quiz, restore, audit and

@@ -1,6 +1,6 @@
 {
   "name": "tidemark",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Measures what a session still knows after compaction and restores only what was lost.",
   "displayName": "TIDEMARK",
   "author": {

@@ -22,6 +22,7 @@ you once when your Claude Code release has not been tested. Its session tests ru
 | --- | --- |
 | `/tidemark` | Shows the state, how full the context is, and the last score |
 | `/tidemark now` | Compacts now, with a score. Takes about a minute |
+| `/tidemark now the exact SQL` | The same, and asks the summary to keep that as well, this once |
 | `/tidemark off`, `/tidemark on` | Stops or allows automatic starts, in every session |
 | `/tidemark usage` | Shows whether usage recording is on; add `on` or `off` to change it |
 
@@ -81,6 +82,7 @@ Run `/plugin configure tidemark@gravlabs`.
 
 | Setting | Default | |
 | --- | --- | --- |
+| Also keep | empty | What every compaction started by TIDEMARK should keep as well. Added to its own instructions, so it cannot drop anything |
 | Preparation budget | 90000 ms | After this, it compacts without a score |
 | Quiet wait | 20000 ms | The countdown before an automatic start |
 | Usage recording | off | See above |

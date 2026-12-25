@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2, 2026-12-25
+
+- `/tidemark now the exact SQL` asks this one summary to keep that as well. The new setting "Also keep" does it for every
+  compaction TIDEMARK starts. Both are added to TIDEMARK's own instructions.
+- An unknown word behind `/tidemark` says what there is, instead of showing the state.
+- A compaction in the first moment of a session is recorded too, when usage recording is on.
+- Under the hood: named values instead of fixed words in the code, one place for each step, and no type warnings.
+
 ## 0.1.1, 2026-12-25
 
 **Security**, from a review of 0.1.0. Please update.

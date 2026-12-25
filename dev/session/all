@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 bad=0
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
-for t in selftest nowtest gaptest lifecycletest esctest pointtest autotest usagetest recordtest; do
+for t in selftest nowtest gaptest lifecycletest esctest pointtest autotest usagetest recordtest keeptest; do
   for try in 1 2; do
     if "$HERE/$t" >"$LOG" 2>&1; then echo "$t: PASS$([ $try = 2 ] && echo ' on the second try')"; continue 2; fi
     echo "$t: failed (try $try)"
