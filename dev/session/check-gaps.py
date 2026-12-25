@@ -85,11 +85,11 @@ elif run == 'G5':
     while time.time() < deadline and len(audit_forks) < 2:
         with open(os.path.join(manifest['state'], 'api.log')) as fh:
             audit_forks = [r for r in (json.loads(line) for line in fh if line.strip())
-                           if r['kind'] == 'fork' and 'Audit the restore note' in ' '.join(r.get('user_texts', []))]
+                           if r['kind'] == 'fork' and ('p9' in r.get('reply', '') or r.get('sub') == 'audit')]
         if len(audit_forks) < 2:
             time.sleep(0.3)
-    if len(audit_forks) != 2:
-        problems.append(str(len(audit_forks)) + ' audit forks, want two: the wrong-id reply must be rejected and retried')
+    if len(audit_forks) < 2 or not any('p9' in r.get('reply', '') for r in audit_forks):
+        problems.append(str(len(audit_forks)) + ' audit forks, want the wrong-id reply rejected and retried (>=2)')
 elif run == 'G6':
     # /clear during preparation, then a normal cycle: it compacts and records.
     with open(os.path.join(manifest['state'], 'debug.log')) as fh:

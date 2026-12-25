@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { auditOutcome, finalLine, gapNote } from '../src/restore'
+import { auditOutcome, finalLine, gapNote, restoreDeniedLine } from '../src/restore'
 import { recordDir, recordFiles, scoreLine, type Receipt } from '../src/store'
 import type { Grade, Probe, RestoreMap, Score } from '../src/types'
 
@@ -49,6 +49,12 @@ test('gapNote lists unchecked entries under their own line when something was lo
   expect(note).toContain('- ticket TM-999')
   // The unchecked entry is not counted: the count comes from the lost grades.
   expect(note).toContain('- use CSV for the export (corrected: e p2)')
+})
+
+test('restoreDeniedLine names the score and the failed put-back, never "Put back"', () => {
+  const score: Score = { score: 75, correct: 3, partial: 0, wrong: 1, missed: 0 }
+  expect(restoreDeniedLine(score)).toBe('TIDEMARK: kept 75 of 100. The lost items could not be put back.')
+  expect(restoreDeniedLine(null)).toBe('TIDEMARK: this compaction was not measured.')
 })
 
 test('gapNote carries the pointer when the entry has one', () => {

@@ -282,6 +282,13 @@ test('parseAnswers rejects wrong shapes', () => {
 
 // ---- prompts ----
 
+test('the audit asks exactly like the quiz: one prompt, no audit branch', () => {
+  const probes = [probe('p1', 'goal', 'model', 'What is the goal?', 'ship the plugin')]
+  const p = quizPrompt(probes)
+  expect(p.startsWith('Answer each probe below about this conversation')).toBe(true)
+  expect(p).not.toContain('Audit the restore note')
+})
+
 test('mapPrompt says what it must say', () => {
   const p = mapPrompt()
   expect(p).toContain('JSON only')

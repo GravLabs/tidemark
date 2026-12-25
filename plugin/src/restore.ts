@@ -42,6 +42,12 @@ export function finalLine(score: Score | null, restored: number): string {
   return 'TIDEMARK: ' + kept + '.'
 }
 
+/** The one line shown when the restore note could not be added. */
+export function restoreDeniedLine(score: Score | null): string {
+  if (!score || score.score === null) return 'TIDEMARK: this compaction was not measured.'
+  return 'TIDEMARK: kept ' + score.score + ' of 100. The lost items could not be put back.'
+}
+
 /** RESTORED only if every lost probe is answered correctly at the audit. */
 export function auditOutcome(lost: Probe[], grades: Grade[]): { status: 'RESTORED' | 'PARTIAL'; missing: string[] } {
   const verdict = new Map(grades.map((g) => [g.probe, g.verdict]))

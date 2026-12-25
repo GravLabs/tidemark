@@ -7,7 +7,7 @@ import type { InternalState } from '../src/machine'
 import type { Action, Grade, Probe, RestoreMap } from '../src/types'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
-import { gapNote, finalLine, auditOutcome } from '../src/restore'
+import { gapNote, finalLine, auditOutcome, restoreDeniedLine } from '../src/restore'
 import { recordDir, recordFiles, scoreLine } from '../src/store'
 import type { Receipt } from '../src/store'
 
@@ -147,9 +147,9 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
   return null
 }
 
-async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal, audit = false): Promise<{ answers: Record<string, string>; tokens: number } | null> {
+async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal): Promise<{ answers: Record<string, string>; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await forkAsk($, quizPrompt(probes, audit), signal)
+    const r = await forkAsk($, quizPrompt(probes), signal)
     if (r === null) continue
     const a = parseAnswers(r.text, probes)
     if (a.ok) return { answers: a.value, tokens: r.tokens }
@@ -322,6 +322,7 @@ async function doQuiz($: any): Promise<void> {
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
     const lost = grades.filter((g) => g.verdict !== 'correct').length
+    console.error('TM-DBG quizGraded lost=' + lost)
     // The person sees the result as soon as the quiz is graded, and the
     // command shows it from then on, not after the audit.
     lastScore = score(grades).score
@@ -344,6 +345,7 @@ async function ensureDataDir($: any): Promise<void> {
 }
 
 async function doRestore($: any): Promise<void> {
+  console.error('TM-DBG doRestore entered')
   await ensureDataDir($)
   const mine = cycle
   if (mine === null || mine.map === null) return run($, step(S, { type: 'restoreAdded', ok: false }))
@@ -371,7 +373,11 @@ async function doRestore($: any): Promise<void> {
     })
     if ('deny' in result) {
       mine.restoreFailed = true
-      $.ui.log('TIDEMARK: the note could not be added; the score stands.')
+      // The person is told once, and never "Put back" when it did not happen.
+      $.ui.log(restoreDeniedLine(score(mine.grades ?? [])))
+    } else if (lost.length > 0) {
+      // The line waits for the append so it never claims a restore that failed.
+      $.ui.log(finalLine(score(mine.grades ?? []), lost.length))
     }
     await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
   } catch {
@@ -387,7 +393,7 @@ async function doAudit($: any): Promise<void> {
       .filter((g) => g.verdict !== 'correct')
       .map((g) => mine.kept.find((p) => p.id === g.probe))
       .filter((p): p is Probe => p !== undefined)
-    const answers = await forkAnswers($, lost, signalOf(mine), true)
+    const answers = await forkAnswers($, lost, signalOf(mine))
     const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers, signalOf(mine))) ?? []
     if (cycle !== mine) return
     mine.audit = auditOutcome(lost, grades)

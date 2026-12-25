@@ -175,7 +175,7 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
   // At most the first 8, never cutting goal or next_step to make room.
   const isRequired = (p: Probe) => p.kind === 'goal' || p.kind === 'next_step'
   let chosen = valid
-  if (valid.length > 8) {
+  if (valid.length > 12) {
     chosen = valid.slice(0, 12)
     for (const probe of valid.slice(8)) {
       if (!isRequired(probe)) continue
@@ -256,7 +256,7 @@ export function mapPrompt(problem?: string): string {
   ].join('\n')
 }
 
-export function quizPrompt(probes: Probe[], audit = false): string {
+export function quizPrompt(probes: Probe[]): string {
   const lines = probes.map((p) =>
     `- ${p.id}: ${p.question}${p.grade === 'exact' ? ' (reply with the bare value only)' : ''}`,
   )
@@ -264,9 +264,7 @@ export function quizPrompt(probes: Probe[], audit = false): string {
   // turns every right answer into "not known".
   const example = probes.slice(0, 2).map((p) => ({ id: p.id, answer: '...' }))
   return [
-    audit
-      ? 'Audit the restore note: answer each probe below again, from what the conversation says.'
-      : 'Answer each probe below about this conversation, from what the conversation says.',
+    'Answer each probe below about this conversation, from what the conversation says.',
     'Reply with JSON only, in the form { "answers": [ ' + JSON.stringify(example[0] ?? { id: 'p1', answer: '...' }) +
       (example[1] ? ', ' + JSON.stringify(example[1]) : '') + ' ] }.',
     'Use exactly the ids of the probes below.',
