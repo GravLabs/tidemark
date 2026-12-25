@@ -3,6 +3,9 @@
 
 import type { Dropped, Entry, Kind, Parsed, Probe, RestoreMap } from './types'
 
+/** One question per map entry, up to this many (owner decision, 2026-12-24). */
+const CAP = 12
+
 const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
 
 /** Pull a JSON object out of bare JSON, a code fence, or surrounding prose. */
@@ -172,26 +175,14 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
     valid.push(probe)
   }
 
-  // At most the first 8, never cutting goal or next_step to make room.
+  // At most CAP, in their original order, never cutting goal or next_step to
+  // make room.
   const isRequired = (p: Probe) => p.kind === 'goal' || p.kind === 'next_step'
-  let chosen = valid
-  if (valid.length > 12) {
-    chosen = valid.slice(0, 12)
-    for (const probe of valid.slice(8)) {
-      if (!isRequired(probe)) continue
-      let idx = -1
-      for (let i = chosen.length - 1; i >= 0; i--) {
-        if (!isRequired(chosen[i])) {
-          idx = i
-          break
-        }
-      }
-      if (idx >= 0) chosen[idx] = probe
-    }
-  }
+  let room = CAP - valid.filter(isRequired).length
+  const chosen = valid.filter((p) => isRequired(p) || room-- > 0).slice(0, CAP)
   const chosenIds = new Set(chosen.map((p) => p.id))
   for (const probe of valid) {
-    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: 'over the 12-probe cap' })
+    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: `over the ${CAP}-probe cap` })
   }
   kept.push(...chosen)
   return { kept, dropped }
