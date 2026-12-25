@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Session test for usage recording. Run 1: one full automatic cycle writes a
+# usage line per event, and the marker word of the prompt is not in the file.
+# Run 2: a wait stopped by typing ends with why "typing". Exits 0 or 1, always
+# cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+name="$(basename "$0")"
+export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
+S="python3 $HERE/session.py"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
+trap cleanup EXIT
+
+fail() { echo "usagetest: FAIL: $*"; exit 1; }
+
+start() {
+  for _ in 1 2 3; do
+    $S start && return 0
+    sleep 1
+  done
+  return 1
+}
+
+REPLIES="$(cat "$HERE/replies-now.json")"
+
+# ---- run 1: one full automatic cycle ----
+# The first turn's fill undercounts (the engine has not seen the turn's
+# usage yet), so tokens are raised after the first prompt, as autotest does.
+start || fail "start"
+$S set-replies "$REPLIES" || fail "replies"
+$S say "PROMPT-ONE ZZMARKER the goal is SHIP-THE-PLUGIN and next is WRITE-USAGE" || fail "prompt one"
+$S wait-log "PROMPT-ONE" || fail "prompt one never reached the API"
+$S set-tokens 300000 || fail "set tokens"
+$S say "PROMPT-TWO ZZMARKER the ticket is TM-417" || fail "prompt two"
+$S wait-log "PROMPT-TWO" || fail "prompt two never reached the API"
+$S wait-kind summarize || fail "no compaction after the quiet wait"
+$S say "PROMPT-THREE audit turn" || fail "prompt three"
+$S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the restore note never reached the API"
+sleep 2
+python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run1 || fail "run 1 checks"
+echo "usagetest run 1: PASS"
+$S stop || fail "stop after run 1"
+
+# ---- run 2: a wait stopped by typing ----
+start || fail "start run 2"
+$S set-replies "$REPLIES" || fail "replies run 2"
+$S say "PROMPT-ONE ZZMARKER the goal is SHIP-THE-PLUGIN" || fail "prompt one run 2"
+$S wait-log "PROMPT-ONE" || fail "prompt one run 2 never reached the API"
+$S set-tokens 300000 || fail "set tokens run 2"
+$S say "PROMPT-TWO ZZMARKER the ticket is TM-417" || fail "prompt two run 2"
+$S wait-log "PROMPT-TWO" || fail "prompt two run 2 never reached the API"
+sleep 3
+$S type "a draft during the wait" || fail "draft"
+sleep 3
+python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run2 || fail "run 2 checks"
+echo "usagetest run 2: PASS"
+$S stop || fail "stop after run 2"

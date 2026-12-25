@@ -14,6 +14,12 @@
       "title": "Quiet wait",
       "description": "Milliseconds of quiet after a reply before a compaction starts by itself.",
       "default": 20000
+    },
+    "usageLog": {
+      "type": "boolean",
+      "title": "Usage recording",
+      "description": "Record how TIDEMARK is used in usage.jsonl under the plugin data folder: numbers and fixed words only, never conversation text. The files stay on this machine. /tidemark usage turns it off for good.",
+      "default": true
     }
   }
 }

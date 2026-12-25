@@ -17,7 +17,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[] }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '' }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -39,7 +39,7 @@ function engine(on: any) {
   on('session.info', () => val({ state: { status: 'idle' } }))
   on('prompt.read', () => val({ text: x.draft, cursor: 0 }))
   on('session.usage', () => val(x.noUsage ? { context: { tokens: null, breakdown: { autoCompactThreshold: null } } } : { context: { tokens: x.tokens, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
-  on('session.messages', () => val([{ role: 'user', content: PROBES.map((p) => p.expected).join(' ') }]))
+  on('session.messages', () => val([{ role: 'user', content: (x.marker ? x.marker + ' ' : '') + PROBES.map((p) => p.expected).join(' ') }]))
   on('session.model', () => val('m'))
   // The grader answers at once, unless a test holds it; null makes the call reject.
   on('model.complete', async () => {
@@ -55,9 +55,13 @@ function engine(on: any) {
   on('fs.write', (_: any, e: any) => {
     if (x.badDisk && !e.path.endsWith('.tidemark-probe')) throw new Error('disk full')
     x.writes.push(e.path)
+    if (e.path.includes('/usage/')) x.usage.set(e.path, e.text)
     return val(undefined)
   })
-  on('fs.read', () => { throw new Error('missing') })
+  on('fs.read', (_: any, e: any) => {
+    if (x.usage.has(e.path)) return val(x.usage.get(e.path))
+    throw new Error('missing')
+  })
   on('session.stop', () => ({ isTurnRunning: false }))
   on('turn.complete', () => ({ text: 'ok' }))
   on('session.end', () => { x.isSmall = false; return { sessionId: 's' } })
@@ -186,7 +190,8 @@ test('/clear during preparation: a late reply writes and says nothing, and the n
   x.forks[0].answer(MAP)
   await tick(300)
   expect(x.forks.length).toBe(1)
-  expect(x.writes.length).toBe(0)
+  // Usage lines are allowed; cycle files are not.
+  expect(x.writes.filter((p) => !p.includes('/usage/')).length).toBe(0)
   expect(x.logs.filter((l) => l.includes('kept')).length).toBe(0)
   await toQuiz($, x)
   expect(x.compactions).toBe(1)
@@ -501,6 +506,58 @@ test('below 80% nothing happens', async ($: any, on: any) => {
   await tick(700)
   expect(x.status.filter(Boolean)).toEqual([])
   expect(x.forks.length).toBe(0)
+})
+
+test('a full cycle writes usage lines, and the marker word of the texts is not among them', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.marker = 'ZZMARKER'
+  const audit = await toAudit($, x)
+  x.forks[audit].answer(only('p3', 'value-3'))
+  await until(() => x.notes.length === 1, 'the audit settles')
+  await tick(150)
+  const text = x.usage.get('/data/usage/s.jsonl') ?? ''
+  expect(text).not.toContain('ZZMARKER')
+  const events = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l).event)
+  for (const want of ['session_start', 'prepare_end', 'compact_end', 'quiz_end', 'restore_end', 'audit_end', 'tokens']) {
+    expect(events).toContain(want)
+  }
+  const quizLine = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'quiz_end')
+  expect(quizLine.ok).toBe(true)
+  expect(quizLine.score).toBe(75)
+  expect(quizLine.byKind.goal.correct).toBe(1)
+})
+
+test('/tidemark usage shows the file and the summary, and off is kept', async ($: any, on: any) => {
+  const x = await start($, on)
+  const quiz = await toQuiz($, x)
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(150)
+  const status = await $.command.run({ command: 'tidemark', args: 'usage' })
+  expect(status.text).toContain('usage logging on')
+  expect(status.text).toContain('/data/usage/s.jsonl')
+  expect(status.text).toContain('1 cycle recorded this session')
+  expect(status.text).toContain('last score 75 of 100')
+  const off = await $.command.run({ command: 'tidemark', args: 'usage off' })
+  expect(off.text).toContain('usage logging off')
+  expect(x.saved.get('usage')).toBe(false)
+  const after = await $.command.run({ command: 'tidemark', args: 'usage' })
+  expect(after.text).toContain('usage logging off')
+})
+
+test('a wait stopped by typing ends with why typing', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 4250
+  await turn($)
+  await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
+  x.draft = 'my own words'
+  await until(() => notice(x) === '', 'the notice to go')
+  await tick(150)
+  const text = x.usage.get('/data/usage/s.jsonl') ?? ''
+  const lines = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
+  expect(lines.some((o) => o.event === 'wait_start')).toBe(true)
+  const end = lines.find((o) => o.event === 'wait_end')
+  expect(end.why).toBe('typing')
 })
 
 test('typing ends the wait; an empty box starts a new full wait', async ($: any, on: any) => {
