@@ -37,7 +37,8 @@ def environment(engine, root):
         return dict(COMMON, HOME=os.path.join(root, 'home'), CLAUDE_CONFIG_DIR=cfg, ANTHROPIC_BASE_URL='http://127.0.0.1:' + engine[5:], ANTHROPIC_AUTH_TOKEN='dummy'), ['--model', 'claude-sonnet-5-6']
     if engine == 'cloud':
         return dict(COMMON, HOME=os.path.expanduser('~')), ['--model', 'claude-sonnet-5-6', '--effort', 'low']
-    with open(os.path.join(REPO, 'pods/.claude/settings.local.json')) as f:
+    # A Claude Code settings file whose `env` points at the local model.
+    with open(os.environ.get('TIDEMARK_LOCAL_SETTINGS') or os.path.join(REPO, 'pods/.claude/settings.local.json')) as f:
         env = json.load(f)['env']
     keep = {k: v for k, v in env.items() if k.startswith('ANTHROPIC_') or k in ('CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_CODE_EFFORT_LEVEL')}
     cfg = os.path.join(root, 'cfg')

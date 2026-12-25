@@ -225,6 +225,8 @@ export enum EndedBy {
   Asked = 'asked',
   OtherCompaction = 'other_compaction',
   SessionEnd = 'session_end',
+  /** Claude Code answers nothing on the side before the session's first reply. */
+  TooEarly = 'too_early',
   Unknown = 'unknown',
 }
 
