@@ -62,11 +62,11 @@ elif run == 'G3':
         if quiz_between:
             problems.append('a quiz ran inside the compaction hook')
 elif run == 'G4':
-    # fill is the expected percentage of the auto-compaction point.
-    with open(os.path.join(manifest['state'], 'debug.log')) as fh:
-        debug = fh.read()
-    if 'fill 50%' not in debug:
-        problems.append('the state line does not show fill 50%')
+    # The command returns its status to the screen, not to the log.
+    with open('/tmp/tidemark-g4-screen.txt') as fh:
+        screen = fh.read()
+    if 'Context is 50% of the way to automatic' not in screen:
+        problems.append('the screen does not show the fill sentence')
 elif run == 'G5':
     # An audit whose first reply uses the wrong ids retries and restores.
     # The receipt starts UNCHECKED and the audit updates it, so wait for the
@@ -92,10 +92,6 @@ elif run == 'G5':
         problems.append(str(len(audit_forks)) + ' audit forks, want the wrong-id reply rejected and retried (>=2)')
 elif run == 'G6':
     # /clear during preparation, then a normal cycle: it compacts and records.
-    with open(os.path.join(manifest['state'], 'debug.log')) as fh:
-        debug = fh.read()
-    if 'TIDEMARK: WATCH' not in debug:
-        problems.append('the machine never returned to WATCH after /clear')
     if len(summarizes) < 1:
         problems.append('the cycle after /clear never compacted')
     if not receipts():

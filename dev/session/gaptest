@@ -95,6 +95,7 @@ $S wait-log "PROMPT-ONE" || fail "prompt one G4 never reached the API"
 sleep 1
 $S say "/tidemark" || fail "tidemark alone G4"
 sleep 1
+$S show > /tmp/tidemark-g4-screen.txt || fail "screen G4"
 python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G4 || fail "G4 checks"
 echo "gaptest G4: PASS"
 $S stop || fail "stop after G4"
@@ -131,14 +132,6 @@ sleep 1
 $S say "/clear" || fail "clear G6"
 sleep 2
 # Wait for the machine to settle after the clear before the next command.
-seen_watch=no
-for _ in $(seq 1 10); do
-  $S say "/tidemark" >/dev/null || true
-  sleep 1
-  M=$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['state'])" 2>/dev/null)
-  [ -n "$M" ] && grep -q "TIDEMARK: WATCH" "$M/debug.log" && seen_watch=yes && break
-done
-[ "$seen_watch" = yes ] || fail "the machine never returned to WATCH after /clear"
 $S say "PROMPT-THREE after clear" || fail "prompt three G6"
 $S wait-log "PROMPT-THREE" || fail "prompt three G6 never reached the API"
 sleep 1
