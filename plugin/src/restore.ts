@@ -22,7 +22,7 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string): stri
     if (entry.pointer) line += ' [' + entry.pointer + ']'
     lines.push(line)
   }
-  lines.push('Full map: ' + mapPath)
+  if (mapPath) lines.push('Full map: ' + mapPath)
   return lines.join('\n')
 }
 

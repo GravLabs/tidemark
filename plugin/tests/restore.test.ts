@@ -36,6 +36,12 @@ test('gapNote holds only the lost entries, with corrections for wrong ones', () 
   expect(note).not.toContain('ship the plugin')
 })
 
+test('gapNote leaves the map path out when there is no data folder', () => {
+  const note = gapNote(MAP, [{ probe: 'p2', verdict: 'wrong' }], '')
+  expect(note).toContain('- use CSV for the export (corrected: e p2)')
+  expect(note).not.toContain('Full map:')
+})
+
 test('gapNote carries the pointer when the entry has one', () => {
   const note = gapNote(MAP, [{ probe: 'p1', verdict: 'partial' }], '/m')
   expect(note).toContain('[docs/design.md:1]')

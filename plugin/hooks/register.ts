@@ -145,9 +145,9 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
   return null
 }
 
-async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal): Promise<{ answers: Record<string, string>; tokens: number } | null> {
+async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal, audit = false): Promise<{ answers: Record<string, string>; tokens: number } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await forkAsk($, quizPrompt(probes), signal)
+    const r = await forkAsk($, quizPrompt(probes, audit), signal)
     if (r === null) continue
     const a = parseAnswers(r.text, probes)
     if (a.ok) return { answers: a.value, tokens: r.tokens }
@@ -317,13 +317,28 @@ async function doQuiz($: any): Promise<void> {
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
     const lost = grades.filter((g) => g.verdict !== 'correct').length
+    // The person sees the result as soon as the quiz is graded, and the
+    // command shows it from then on, not after the audit.
+    lastScore = score(grades).score
+    $.ui.log(finalLine(score(grades), lost))
     await run($, step(S, { type: 'quizGraded', ok: true, lost }))
   } catch {
     await run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
   }
 }
 
+/** A data folder that cannot be written counts as no data folder. */
+async function ensureDataDir($: any): Promise<void> {
+  if (dataDir === null) return
+  try {
+    await $.fs.write(dataDir + '/.tidemark-probe', '1')
+  } catch {
+    dataDir = null
+  }
+}
+
 async function doRestore($: any): Promise<void> {
+  await ensureDataDir($)
   const mine = cycle
   if (mine === null || mine.map === null) return run($, step(S, { type: 'restoreAdded', ok: false }))
   try {
@@ -331,8 +346,8 @@ async function doRestore($: any): Promise<void> {
     // The map and probes are on disk before the note, because the note
     // points to map.json; the receipt starts UNCHECKED and the audit updates
     // it, so closing the session cannot lose the score.
-    const dir = await writeCycleFiles($, mine, lost.length > 0 ? 'UNCHECKED' : 'KEPT')
-    const note = gapNote(mine.map, mine.grades ?? [], dir + '/map.json')
+    const dir = dataDir === null ? null : await writeCycleFiles($, mine, lost.length > 0 ? 'UNCHECKED' : 'KEPT')
+    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json')
     const redacted = await $.session.redact(note)
     if (cycle !== mine) return
     // A "system" notice is never read by the model; the note must ride the
@@ -348,9 +363,6 @@ async function doRestore($: any): Promise<void> {
     if ('deny' in result) {
       mine.restoreFailed = true
       $.ui.log('TIDEMARK: the note could not be added; the score stands.')
-    } else {
-      // Tell the person at once, before their next turn.
-      $.ui.log(finalLine(score(mine.grades ?? []), lost.length))
     }
     await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
   } catch {
@@ -366,7 +378,7 @@ async function doAudit($: any): Promise<void> {
       .filter((g) => g.verdict !== 'correct')
       .map((g) => mine.kept.find((p) => p.id === g.probe))
       .filter((p): p is Probe => p !== undefined)
-    const answers = await forkAnswers($, lost, signalOf(mine))
+    const answers = await forkAnswers($, lost, signalOf(mine), true)
     const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers, signalOf(mine))) ?? []
     if (cycle !== mine) return
     mine.audit = auditOutcome(lost, grades)
@@ -395,40 +407,12 @@ async function cycleDir($: any): Promise<string> {
   return recordDir(dataDir ?? '', project, session, cycle?.folder ?? '0')
 }
 
-/** Write map.json and probes.json and a receipt at the given status. */
-async function writeCycleFiles($: any, mine: Cycle, status: Receipt['status']): Promise<string> {
-  const dir = await cycleDir($)
+/** The one receipt builder; both writers use it so the two never drift. */
+async function buildReceipt($: any, mine: Cycle, status: Receipt['status']): Promise<Receipt> {
   const version = await $.session.version()
   const model = await $.session.model()
   const grades = mine.grades ?? []
-  const sc = score(grades)
-  const receipt: Receipt = {
-    n: mine.n,
-    status,
-    score: sc,
-    grades,
-    answers: mine.answers,
-    audit: mine.audit,
-    versions: { claudeCode: version.version, model },
-    usage: { before: mine.before, after: mine.after, quizInput: null },
-    timings: { preparedMs: mine.preparedMs, compactedMs: mine.compactedMs, quizMs: mine.quizMs },
-    dropped: mine.dropped,
-    late: mine.late,
-  }
-  const files = recordFiles(mine.map ?? { entries: [], probes: [] }, mine.kept, receipt)
-  await $.fs.write(dir + '/map.json', await $.session.redact(files.mapJson))
-  await $.fs.write(dir + '/probes.json', await $.session.redact(files.probesJson))
-  await $.fs.write(dir + '/receipt.json', await $.session.redact(files.receiptJson))
-  return dir
-}
-
-/** Rewrite the receipt with the final status after the audit. */
-async function updateReceipt($: any, mine: Cycle, status: Receipt['status']): Promise<void> {
-  const dir = await cycleDir($)
-  const version = await $.session.version()
-  const model = await $.session.model()
-  const grades = mine.grades ?? []
-  const receipt: Receipt = {
+  return {
     n: mine.n,
     status,
     score: score(grades),
@@ -441,10 +425,28 @@ async function updateReceipt($: any, mine: Cycle, status: Receipt['status']): Pr
     dropped: mine.dropped,
     late: mine.late,
   }
+}
+
+/** Write map.json and probes.json and a receipt at the given status. */
+async function writeCycleFiles($: any, mine: Cycle, status: Receipt['status']): Promise<string> {
+  const dir = await cycleDir($)
+  const receipt = await buildReceipt($, mine, status)
+  const files = recordFiles(mine.map ?? { entries: [], probes: [] }, mine.kept, receipt)
+  await $.fs.write(dir + '/map.json', await $.session.redact(files.mapJson))
+  await $.fs.write(dir + '/probes.json', await $.session.redact(files.probesJson))
+  await $.fs.write(dir + '/receipt.json', await $.session.redact(files.receiptJson))
+  return dir
+}
+
+/** Rewrite the receipt with the final status after the audit. */
+async function updateReceipt($: any, mine: Cycle, status: Receipt['status']): Promise<void> {
+  const dir = await cycleDir($)
+  const receipt = await buildReceipt($, mine, status)
   await $.fs.write(dir + '/receipt.json', await $.session.redact(JSON.stringify(receipt, null, 2)))
 }
 
 async function doRecord($: any): Promise<void> {
+  await ensureDataDir($)
   const mine = cycle
   if (mine === null) return
   try {
@@ -549,7 +551,8 @@ export const register: Register = (on, options: any) => {
     pendingQuiz = false
     lastQuiet = ''
     try {
-      dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA ?? null
+      const d = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
+      dataDir = d ? d : null
     } catch {
       dataDir = null
     }
@@ -605,6 +608,7 @@ export const register: Register = (on, options: any) => {
     } catch {
       /* the compaction runs either way */
     }
+    const compactStart = await $.clock.now()
     let result: any
     try {
       result = await next(e)
@@ -613,9 +617,14 @@ export const register: Register = (on, options: any) => {
       inHook = false
       return { skip: 'compaction failed' }
     }
-    if (cycle && !('skip' in result)) {
-      cycle.before = result.tokensBefore ?? null
-      cycle.after = result.tokensAfter ?? null
+    if (cycle) {
+      // A typed or automatic compaction must fill compactedMs too, or the
+      // tool.call guard never sees it and late stays false.
+      cycle.compactedMs = (await $.clock.now()) - compactStart
+      if (!('skip' in result)) {
+        cycle.before = result.tokensBefore ?? null
+        cycle.after = result.tokensAfter ?? null
+      }
     }
     // No quiz inside the hook: a fork there still sees the old conversation.
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))

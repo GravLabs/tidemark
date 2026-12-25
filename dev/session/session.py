@@ -97,7 +97,7 @@ def wait_for(predicate, what, timeout=TIMEOUT):
     fail('timed out waiting for ' + what)
 
 
-def cmd_start(plugin_dir=None):
+def cmd_start(plugin_dir=None, no_data=False):
     leftover = manifest()
     if leftover is not None:
         # Recover from a leftover run file when its folder is gone or its
@@ -182,6 +182,8 @@ def cmd_start(plugin_dir=None):
             'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
             'DISABLE_AUTOUPDATER=1',
         ]
+        if no_data:
+            env.append('CLAUDE_PLUGIN_DATA=')
         result = tmux(['-L', tmux_name, 'new-session', '-d', '-s', 's', '-c', proj] + env + claude_cmd)
         if result.returncode != 0:
             fail('tmux new-session failed: ' + result.stderr.strip())
@@ -349,6 +351,8 @@ command = sys.argv[1]
 rest = sys.argv[2:]
 if command == 'show':
     COMMANDS[command](rest[0] if rest else '25')
+elif command == 'start' and len(rest) > 0 and rest[0] == '--no-data':
+    COMMANDS['start'](None, True)
 elif command == 'start' and len(rest) > 0:
     COMMANDS['start'](rest[0])
 elif command in ('say', 'type', 'key', 'wait-log', 'wait-kind', 'set-tokens', 'set-replies'):

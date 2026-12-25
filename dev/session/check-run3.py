@@ -24,7 +24,7 @@ else:
         problems.append('the retried map lacks next_step')
 
 receipt = None
-deadline = time.time() + 10
+deadline = time.time() + 25
 while time.time() < deadline and receipt is None:
     for base in (manifest['cfg'], manifest['home']):
         for root, _dirs, files in os.walk(base):

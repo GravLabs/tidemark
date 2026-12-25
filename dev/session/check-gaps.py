@@ -57,8 +57,8 @@ elif run == 'G3':
     if not summarizes:
         problems.append('no compaction after the typed /compact')
     else:
-        sum_idx = records.index(summarizes[0])
-        quiz_between = [r for r in forks[sum_idx + 1:] if 'not known' in ' '.join(r.get('user_texts', []))]
+        sum_i = summarizes[0]['i']
+        quiz_between = [r for r in forks if r['i'] > sum_i and 'not known' in ' '.join(r.get('user_texts', []))]
         if quiz_between:
             problems.append('a quiz ran inside the compaction hook')
 elif run == 'G4':
@@ -80,12 +80,35 @@ elif run == 'G5':
         problems.append('no receipt after the audit')
     elif rs[-1]['status'] != 'RESTORED':
         problems.append('receipt status is ' + rs[-1]['status'] + ', want RESTORED')
+    audit_forks = []
+    deadline = time.time() + 10
+    while time.time() < deadline and len(audit_forks) < 2:
+        with open(os.path.join(manifest['state'], 'api.log')) as fh:
+            audit_forks = [r for r in (json.loads(line) for line in fh if line.strip())
+                           if r['kind'] == 'fork' and 'Audit the restore note' in ' '.join(r.get('user_texts', []))]
+        if len(audit_forks) < 2:
+            time.sleep(0.3)
+    if len(audit_forks) != 2:
+        problems.append(str(len(audit_forks)) + ' audit forks, want two: the wrong-id reply must be rejected and retried')
 elif run == 'G6':
     # /clear during preparation, then a normal cycle: it compacts and records.
+    with open(os.path.join(manifest['state'], 'debug.log')) as fh:
+        debug = fh.read()
+    if 'TIDEMARK: WATCH' not in debug:
+        problems.append('the machine never returned to WATCH after /clear')
     if len(summarizes) < 1:
         problems.append('the cycle after /clear never compacted')
     if not receipts():
         problems.append('no receipt after /clear')
+
+elif run == 'G8':
+    # A quiz fork that lands after a foreign compaction changed the cycle does
+    # nothing: it must not grade, and must not re-queue a quiz either.
+    grads = [r for r in records if r['kind'] == 'grader']
+    sum_i = [r['i'] for r in summarizes]
+    between = [r for r in grads if len(sum_i) >= 2 and sum_i[0] < r['i'] < sum_i[1]]
+    if len(between) != 0:
+        problems.append(str(len(between)) + ' graders between the two compactions, want none: the late quiz must not grade')
 
 elif run == 'G7':
     # A quiz that never answers ends the cycle unmeasured, and the plugin

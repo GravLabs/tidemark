@@ -24,9 +24,12 @@ export function normalise(text: string): string {
   return out
 }
 
-/** True for "not known" in any case and spacing, with or without a final . ! or ?, and for an empty answer. */
+/** True for an empty answer and for one that starts with "not known" in any
+ * case and spacing, even when it goes on to explain itself. Only at the
+ * start: an answer that merely mentions it later does not count. */
 export function isNotKnown(answer: string): boolean {
-  return /^(not\s+known\s*[.!?]?)?$/i.test(answer.trim())
+  const t = answer.trim()
+  return t === '' || /^not\s+known\b/i.test(t)
 }
 
 export function gradeExact(probe: Probe, answer: string): Grade {

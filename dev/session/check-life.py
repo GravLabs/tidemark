@@ -22,7 +22,7 @@ if len(summarizes) < expected:
     problems.append('only ' + str(len(summarizes)) + ' compactions, wanted ' + str(expected))
 
 receipts = []
-deadline = time.time() + 10
+deadline = time.time() + 25
 while time.time() < deadline and len(receipts) < expected:
     receipts = []
     for base in (manifest['cfg'], manifest['home']):

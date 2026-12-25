@@ -48,7 +48,13 @@ test('isNotKnown accepts the phrase in any case and punctuation', () => {
 test('isNotKnown rejects real answers', () => {
   expect(isNotKnown('not sure')).toBe(false)
   expect(isNotKnown('unknown')).toBe(false)
-  expect(isNotKnown('not known yet')).toBe(false)
+  expect(isNotKnown('the ticket is not known')).toBe(false)
+})
+
+test('isNotKnown counts an answer that starts with the phrase and explains itself', () => {
+  expect(isNotKnown('not known — the bounce API is still to be confirmed.')).toBe(true)
+  expect(isNotKnown('not known, waiting on the vendor')).toBe(true)
+  expect(isNotKnown('Not Known yet')).toBe(true)
 })
 
 // ---- gradeExact ----
