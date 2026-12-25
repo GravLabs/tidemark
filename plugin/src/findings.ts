@@ -1,6 +1,7 @@
 // Small findings along the way: a hard-coded limit, an odd value, a bug left
 // alone. A summary drops these first, and they are too many to ask about. So
 // each is looked up in the new summary, by its words. Pure: no API, no I/O.
+import { extractJson } from './probes'
 import { plain } from './restore'
 
 /** Most findings a map keeps. */
@@ -10,8 +11,19 @@ const LENGTH_MAX = 240
 /** Share of a finding's words that one line of the summary must have. */
 const ENOUGH = 0.7
 
+export function findingsPrompt(): string {
+  return [
+    'List the small findings of this conversation as JSON only, no prose, no tools are available: { "findings": [string, ...] }.',
+    'A small finding is something that came up along the way and that nobody acted on, such as a hard-coded limit, an odd value or a bug left alone.',
+    'Go through the whole conversation, from its start. At most ' + FINDINGS_MAX + ', each in under 20 words, with its file name and exact value.',
+    'Leave out goals, decisions, rules and next steps. An empty list when there are none. Do not deliberate; write the list at once.',
+  ].join('\n')
+}
+
 /** The findings in a reply: plain lines, each once, as many as we keep. Anything else in the list is skipped. */
-export function parseFindings(value: unknown): string[] {
+export function parseFindings(text: string): string[] {
+  const json = extractJson(text)
+  const value: unknown = json === null ? null : JSON.parse(json)?.findings
   if (!Array.isArray(value)) return []
   const texts = value.filter((v): v is string => typeof v === 'string').map((v) => plain(v, LENGTH_MAX))
   return [...new Set(texts.filter((t) => t !== ''))].slice(0, FINDINGS_MAX)

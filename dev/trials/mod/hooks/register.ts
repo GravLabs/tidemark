@@ -3,7 +3,7 @@
 import type { Register } from 'claude-code'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline } from '../src/grade'
-import { lostFindings } from '../src/findings'
+import { findingsPrompt, lostFindings, parseFindings } from '../src/findings'
 import { compactInstructions } from '../src/instructions'
 import { gapNote, uncheckedEntries } from '../src/restore'
 
@@ -80,6 +80,7 @@ async function measure($: any, cfg: any): Promise<void> {
   const talk = JSON.stringify(await $.session.messages({ as: 'api' }))
   let kept: any[] = []
   let problem: string | undefined
+  const findings = cfg.bare ? Promise.resolve([]) : fork($, 'findings', findingsPrompt()).then(parseFindings, () => [])
   // bare: only the compaction and the hidden questions, without the plugin's part.
   for (let i = 0; i < 2 && !rec.map && !cfg.bare; i++) {
     const m: any = parseMap(await fork($, 'map', mapPrompt(problem)))
@@ -94,6 +95,7 @@ async function measure($: any, cfg: any): Promise<void> {
     const b = await quiz($, 'before', kept)
     kept = b.grades ? dropFailedBaseline(kept, b.grades) : []
   }
+  if (rec.map) rec.map.findings = await Promise.race([findings, $.clock.sleep(15000).then(() => [])])
   rec.kept = kept.map(p => p.id)
   rec.measured = kept.length >= 4
   await quiz($, 'hiddenBefore', cfg.hidden)
