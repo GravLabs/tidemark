@@ -58,7 +58,7 @@ python3 dev/session/session.py stop
   state folder, made with `mktemp` under `/tmp` — never under the home folder,
   because Claude Code reads `.mcp.json` and `CLAUDE.md` from parent folders.
 - The session starts with `env -i` and only the needed variables, with a dummy
-  token. No real login or key, and never the local model at hxr-rdna.
+  token. No real login or key, and never a real model.
 - tmux gets its own `-L` name on every command, including `kill-server`, and
   `TMUX` is unset for them.
 - Only processes the harness started, by recorded pid, are stopped. No `pkill`

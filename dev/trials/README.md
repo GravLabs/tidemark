@@ -41,10 +41,10 @@ change to a scenario. Keep results files out of the repo; put conclusions in `do
 
 ## Engines
 
-- `local`: the rig's shared local model. Not during an engine hold.
+- `local`: a model on your own network, named in a settings file (see `run.py`).
 - `cloud`: Sonnet 5.6 through the owner's normal CLI login, which counts against their plan. It loads none of their
   settings, hooks, plugins or MCP servers, but Claude Code does save the transcripts under `~/.claude/projects/` and notes
-  the trusted folder. Only design-lead runs this, because the owner cleared it for these trials.
+  the trusted folder. Run it only with your own login.
 
 ## Limits
 

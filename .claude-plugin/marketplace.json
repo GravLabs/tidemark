@@ -1,0 +1,12 @@
+{
+  "name": "gravlabs",
+  "owner": { "name": "GravLabs" },
+  "description": "Claude Code plugins by GravLabs.",
+  "plugins": [
+    {
+      "name": "tidemark",
+      "source": "./plugin",
+      "description": "Measures what a session still knows after compaction and restores only what was lost."
+    }
+  ]
+}

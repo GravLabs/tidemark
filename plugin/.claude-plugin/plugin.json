@@ -1,7 +1,21 @@
 {
   "name": "tidemark",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Measures what a session still knows after compaction and restores only what was lost.",
+  "displayName": "TIDEMARK",
+  "author": {
+    "name": "GravLabs",
+    "url": "https://github.com/GravLabs"
+  },
+  "homepage": "https://github.com/GravLabs/tidemark",
+  "repository": "https://github.com/GravLabs/tidemark",
+  "license": "MIT",
+  "keywords": [
+    "compaction",
+    "context",
+    "memory",
+    "handoff"
+  ],
   "userConfig": {
     "prepareBudgetMs": {
       "type": "number",
@@ -18,8 +32,8 @@
     "usageLog": {
       "type": "boolean",
       "title": "Usage recording",
-      "description": "Record how TIDEMARK is used in usage.jsonl under the plugin data folder: numbers and fixed words only, never conversation text. The files stay on this machine. /tidemark usage turns it off for good.",
-      "default": true
+      "description": "Record how TIDEMARK is used in a file under the plugin data folder: numbers and fixed words only, never conversation text. The file stays on this machine. /tidemark usage on or off overrides this.",
+      "default": false
     }
   }
 }

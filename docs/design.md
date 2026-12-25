@@ -90,12 +90,12 @@ anywhere except the session's own model provider.
 
 Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
 
-**Usage recording** (owner decision, 2026-12-25: on for now, off by default in the public release). One line per event in
+**Usage recording** (off by default; owner decision, 2026-12-25). One line per event in
 `usage/<hashed session id>.jsonl` in the same data folder: start, wait, preparation, compaction, quiz, restore, audit and
 tokens. A line holds numbers, fixed words, version and model names, and hashed session and project names, never text from the
 conversation. Each wait and each preparation gets exactly one end line, which says how it ended. Files older than 180 days are
 deleted. Writing never delays a cycle, and nothing leaves the machine. `/tidemark usage off` stops it for good, and a saved choice
-beats the plugin's setting. `dev/usage/report.py` reads the files; `dev/release-check.sh` fails until the default is off.
+beats the plugin's setting. `dev/usage/report.py` reads the files; `dev/release-check.sh` fails unless the default is off.
 
 ## Map and probe format
 
