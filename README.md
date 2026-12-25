@@ -54,7 +54,7 @@ nothing. What the list leaves out cannot be noticed or put back. The numbers and
   conversation, mostly from the cache. They count against your plan or API bill.
 - **What is saved:** each compaction's map, questions, answers and score, in the plugin's data folder on your computer.
   These hold details from your conversation. Claude Code's redaction runs on them first. They are never written into your
-  project.
+  project, and they stay until you delete them. The folder is `~/.claude/plugins/data/tidemark-gravlabs`.
 - **What is sent:** nothing, except those requests to your session's own model provider.
 - **Usage recording is off by default.** If you turn it on, it keeps numbers and fixed words in a local file, never text
   from the conversation.
