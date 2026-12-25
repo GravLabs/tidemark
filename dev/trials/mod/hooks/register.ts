@@ -12,13 +12,18 @@ async function save($: any): Promise<void> {
   await $.fs.write(OUT + '/round-' + rec.round + '.json', JSON.stringify(rec, null, 1))
 }
 
+let maxFresh = 0
+
 async function fork($: any, tag: string, prompt: string): Promise<string> {
   const start = await $.clock.now()
   const r: any = await $.model.fork({ prompt })
   const u = r.usage ?? {}
   const input = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
-  rec.calls.push({ tag, ok: r.isAnswered, reason: r.reason, input, cached: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0, ms: (await $.clock.now()) - start, text: r.text })
+  rec.calls.push({ tag, ok: r.isAnswered, reason: r.reason, input, cached: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, output: u.output_tokens ?? 0, ms: (await $.clock.now()) - start, text: r.text })
   await save($)
+  // What did not come from the cache is what costs. Far more of it than one full read means that the cache does not work.
+  const fresh = rec.calls.reduce((sum: number, c: any) => sum + c.input - c.cached, 0)
+  if (maxFresh > 0 && fresh > maxFresh) throw new Error('stopped: ' + fresh + ' tokens were not read from the cache')
   return r.isAnswered ? r.text : ''
 }
 
@@ -112,6 +117,7 @@ async function measure($: any, cfg: any): Promise<void> {
 
 async function go($: any, round: string): Promise<void> {
   const cfg = JSON.parse(await $.fs.read(OUT + '/ask-' + round + '.json'))
+  maxFresh = cfg.maxFresh ?? 0
   rec = { round, calls: [], badReplies: [], mapProblems: [], dropped: [] }
   try {
     if (cfg.only) await quiz($, 'hiddenRestored', cfg.hidden)
