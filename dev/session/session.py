@@ -127,6 +127,9 @@ def cmd_start(plugin_dir=None, no_data=False):
     for d in (home, cfg, proj, state):
         os.makedirs(d)
     # Claude Code settings for this run, as JSON, for tests that need some.
+    if os.environ.get('TIDEMARK_SEED_DATA'):
+        # Files the plugin should find in its data folder, dates kept.
+        shutil.copytree(os.environ['TIDEMARK_SEED_DATA'], os.path.join(cfg, 'plugins', 'data', 'tidemark-inline'))
     if os.environ.get('TIDEMARK_SETTINGS'):
         with open(os.path.join(cfg, 'settings.json'), 'w') as f:
             f.write(os.environ['TIDEMARK_SETTINGS'])

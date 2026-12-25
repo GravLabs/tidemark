@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 # Session test for usage recording. Run 1: one full automatic cycle writes a
 # usage line per event, and the marker word of the prompt is not in the file.
-# Run 2: a wait stopped by typing ends with why "typing". Exits 0 or 1, always
-# cleans up.
+# Run 2: a wait stopped by typing ends with why "typing". Run 3: Esc, /clear and
+# old files. Exits 0 or 1, always cleans up.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 name="$(basename "$0")"
 export TIDEMARK_MANIFEST="$HERE/.manifest-$name.json"
 S="python3 $HERE/session.py"
 
-PART1="$(mktemp -d /tmp/tidemark-usage-XXXXXX)"
-cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "$PART1"; }
+SEED="$(mktemp -d /tmp/tidemark-usage-XXXXXX)"
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "$SEED"; }
 trap cleanup EXIT
 
-fail() { echo "usagetest: FAIL: $*"; exit 1; }
+fail() { echo "usagetest: FAIL: $*"; $S show 14; exit 1; }
+see() { for _ in $(seq 75); do $S show 40 | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
 
 PLUGIN="$(cd "$HERE/../.." && pwd)/plugin"
 start() {
@@ -59,56 +60,42 @@ sleep 3
 python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run2 || fail "run 2 checks"
 echo "usagetest run 2: PASS"
 $S stop || fail "stop after run 2"
-# ---- run 3: esc ends a wait and a preparation; /clear changes the session id;
-# ---- an old usage file is dropped at the next start.
+
+# ---- run 3: Esc ends a wait and then a preparation; /clear starts a new file;
+# ---- an old usage file is deleted at the start and a recent one is kept.
+mkdir -p "$SEED/usage"
+echo '{}' > "$SEED/usage/recent.jsonl"
+echo '{}' > "$SEED/usage/old.jsonl"
+touch -d "200 days ago" "$SEED/usage/old.jsonl"
+export TIDEMARK_SEED_DATA="$SEED"
 start || fail "start run 3"
-$S set-replies "$REPLIES" || fail "replies run 3"
+# Slow answers, or the preparation is over before Esc arrives.
+$S set-replies "$(python3 -c "import json; d=json.load(open('$HERE/replies-now.json')); d['delayMs']=4000; print(json.dumps(d))")" || fail "replies run 3"
 $S say "PROMPT-ONE ZZMARKER the goal is SHIP-THE-PLUGIN" || fail "prompt one run 3"
 $S wait-log "PROMPT-ONE" || fail "prompt one run 3 never reached the API"
 $S set-tokens 300000 || fail "set tokens run 3"
 $S say "PROMPT-TWO ZZMARKER the ticket is TM-417" || fail "prompt two run 3"
-$S wait-log "PROMPT-TWO" || fail "prompt two run 3 never reached the API"
-sleep 3
+see "compacting in" || fail "no notice in run 3"
 $S key Escape || fail "escape during the wait"
 sleep 2
 $S say "/tidemark now" || fail "tidemark now run 3"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  $S show 30 | grep -q "preparing to compact" && break
-  sleep 1
-done
+see "preparing to compact" || fail "no preparation in run 3"
 $S key Escape || fail "escape during preparation"
-sleep 2
-$S say "PROMPT-THREE ZZMARKER another" || fail "prompt three run 3"
-sleep 3
-$S say "PROMPT-FOUR ZZMARKER during the wait" || fail "prompt four run 3"
-sleep 3
+see "TIDEMARK: cancelled." || fail "Esc did not cancel the preparation in run 3"
+# A new conversation starts small. If its first request is huge, Claude Code
+# moves the compaction point up and nothing is due.
+$S set-tokens 20000 || fail "small run 3"
 $S say "/clear" || fail "clear run 3"
 sleep 2
-$S say "PROMPT-FIVE ZZMARKER after clear" || fail "prompt five run 3"
-sleep 3
-R1="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['root'])")"
-echo "ROOT1=$R1"
-echo "U1=$(for f in "$R1"/cfg/plugins/data/tidemark-inline/usage/*.jsonl; do [ -f "$f" ] && python3 -c "
-import json,sys
-for l in open(sys.argv[1]):
-    o=json.loads(l); print(o['event'], o.get('session','')[:6], o.get('why') or o.get('whyNot') or o.get('cancelledBy') or '')
-" "$f"; done | tr '\n' ';')"
-echo "W1=$(grep -a 'fs.write (tidemark)' "$R1/state/debug.log" 2>/dev/null | grep -o 'usage/[0-9a-f]*\.jsonl ([0-9]* bytes)' | tr '\n' ';')"
-echo "D1=$(grep -a 'session.start settled\|session.load settled\|fs.list (tidemark)\|config.list' "$R1/state/debug.log" 2>/dev/null | cut -c1-120 | tr '\n' ';')"
-echo "E1=$(grep -a 'fs.write (tidemark)' "$R1/state/debug.log" 2>/dev/null | grep -o 'usage/[0-9a-f]*' | sort | uniq -c | tr '\n' ';')"
-cp -r "$R1/cfg/plugins/data/tidemark-inline/usage" "$PART1/usage"
-$S stop || fail "stop after run 3 part 1"
-DATA="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['cfg'])")/plugins/data/tidemark-inline/usage"
-mkdir -p "$DATA"
-touch -d "200 days ago" "$DATA/old.jsonl"
-start || fail "start run 3 part 2"
-echo "ROOT2=$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['root'])")"
-$S say "PROMPT-SIX ZZMARKER after the old file" || fail "prompt six run 3"
-$S wait-log "PROMPT-SIX" || fail "prompt six run 3 never reached the API"
-sleep 3
-R2="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['root'])")"
-echo "PD2=$(grep -a -- '--plugin-dir /' "$R2/state/debug.log" | head -1 | grep -o -- '--plugin-dir /[^ ]*')"
-echo "U2=$(ls "$R2/cfg/plugins/data/tidemark-inline/usage" 2>/dev/null | tr '\n' ' ')"
-python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run3 "$PART1/usage" || fail "run 3 checks"
+$S say "PROMPT-THREE ZZMARKER after clear" || fail "prompt three run 3"
+$S wait-log "PROMPT-THREE" || fail "prompt three never reached the API"
+sleep 2
+$S set-tokens 300000 || fail "large run 3"
+$S say "PROMPT-FOUR ZZMARKER once more" || fail "prompt four run 3"
+see "compacting in" || fail "no notice after /clear"
+sleep 1
+$S type "a draft" || fail "draft run 3"
+sleep 2
+python3 "$HERE/check-usage.py" "$TIDEMARK_MANIFEST" run3 || fail "run 3 checks"
 echo "usagetest run 3: PASS"
 $S stop || fail "stop after run 3"
