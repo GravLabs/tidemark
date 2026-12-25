@@ -19,7 +19,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: {} as Record<string, unknown>, sid: 's' }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: {} as Record<string, unknown>, sid: 's', slowUsage: false }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -36,7 +36,10 @@ function engine(on: any) {
   on('ui.status', (_: any, e: any) => { x.status.push(e.text); return val(undefined) })
   on('ui.toast', (_: any, e: any) => { x.toasts.push(e.text); return val(undefined) })
   on('env.get', (_: any, e: any) => val(e.name === 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE' ? x.percent : undefined))
-  on('store.get', (_: any, e: any) => val(x.saved.get(e.key)))
+  on('store.get', async (_: any, e: any) => {
+    if (x.slowUsage && e.key === 'usage') await new Promise((r) => setTimeout(r, 300))
+    return val(x.saved.get(e.key))
+  })
   on('store.set', (_: any, e: any) => { x.saved.set(e.key, e.value); return val(undefined) })
   on('session.info', () => val({ state: { status: 'idle' } }))
   on('prompt.submit', () => val(undefined))
@@ -751,4 +754,13 @@ test('every line carries the session id of the session it belongs to', async ($:
   expect(text).toContain('prepare_end')
   expect(text).toContain('quiz_end')
   expect(text).toContain('tokens')
+})
+
+test('the session starts before the usage setup finishes', async ($: any, on: any) => {
+  const x = engine(on)
+  // A slow store makes the usage setup take longer than the session start may.
+  x.slowUsage = true
+  const began = Date.now()
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  expect(Date.now() - began).toBeLessThan(250)
 })
