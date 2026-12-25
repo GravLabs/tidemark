@@ -8,7 +8,7 @@ export function statusLine(phase: string, fill: number | null, score: number | n
     QUIZ: 'checking what was kept',
     RESTORE: 'putting back what was lost',
     AUDIT: 'will recheck after your next message',
-    COOL: 'will recheck after your next message',
+    COOL: 'ready',
   }
   const parts = ['TIDEMARK: ' + (words[phase] ?? phase) + '.']
   if (fill !== null) parts.push('Context is ' + Math.round(fill) + '% of the way to automatic compaction.')

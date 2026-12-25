@@ -436,3 +436,17 @@ test('the status omits fill and score when they are not known', async ($: any, o
   expect(r.text).not.toContain('Context is')
   expect(r.text).not.toContain('Last score')
 })
+
+test('the status after a finished cycle is "ready", and asks for a message only while an audit is owed', async ($: any, on: any) => {
+  const x = await start($, on)
+  const status = async () => (await $.command.run({ command: 'tidemark', args: '' })).text
+  x.forks[await toQuiz($, x)].answer(answers())
+  await until(() => x.logs.length > 0, 'the result line')
+  await tick(100)
+  expect(await status()).toContain('TIDEMARK: ready.')
+  x.isSmall = false
+  x.forks[await toQuiz($, x)].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(100)
+  expect(await status()).toContain('will recheck after your next message')
+})
