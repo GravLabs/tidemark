@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# "Also keep" in a real session: the setting and the wish behind /tidemark now
+# both reach the request that writes the summary, after our own instructions,
+# and the wish only once. Exits 0 or 1, always cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export TIDEMARK_MANIFEST="$HERE/.manifest-keeptest.json"
+S="python3 $HERE/session.py"
+COPY="$(mktemp -d /tmp/tidemark-keep-XXXXXX)" || exit 1
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -rf "$TIDEMARK_MANIFEST" "${COPY:?}"; }
+trap cleanup EXIT
+fail() { echo "keeptest: FAIL: $*"; $S show 20; exit 1; }
+# How often a text is in the last summary request.
+in_summary() { python3 - "$1" "$TIDEMARK_MANIFEST" <<'PY'
+import json, sys
+log = json.load(open(sys.argv[2]))['state'] + '/api.log'
+asked = [r for r in map(json.loads, open(log)) if r['kind'] == 'summarize']
+print(' '.join(asked[-1]['user_texts']).count(sys.argv[1]) if asked else 'none')
+PY
+}
+compactions() { python3 -c "
+import json
+log = json.load(open('$TIDEMARK_MANIFEST'))['state'] + '/api.log'
+print(sum(json.loads(l)['kind'] == 'summarize' for l in open(log)))"; }
+until_compactions() { for _ in $(seq 100); do [ "$(compactions)" = "$1" ] && return 0; sleep 0.3; done; return 1; }
+
+cp -r "$HERE/../../plugin" "$COPY/plugin"
+python3 - "$COPY/plugin/.claude-plugin/plugin.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['userConfig']['alsoKeep']['default'] = 'THE-RATE-TABLE'
+json.dump(d, open(sys.argv[1], 'w'), indent=2)
+PY
+$S start "$COPY/plugin" >/dev/null || fail "start"
+$S set-replies "$(cat "$HERE/replies-now.json")" || fail "replies"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN" || fail "prompt one"
+$S wait-log "PROMPT-ONE" >/dev/null || fail "prompt one never reached the API"
+sleep 2
+$S say "/tidemark now the EXACT-SQL, word for word" || fail "tidemark now"
+until_compactions 1 || fail "no compaction"
+for text in "Keep goals, decisions with reasons" "Also keep: THE-RATE-TABLE" "Also keep: the EXACT-SQL, word for word"; do
+  [ "$(in_summary "$text")" = 1 ] || fail "'$text' is in the summary request $(in_summary "$text") times, want 1"
+done
+sleep 3
+$S say "PROMPT-TWO go on" || fail "prompt two"
+$S wait-log "PROMPT-TWO" >/dev/null || fail "prompt two never reached the API"
+sleep 3
+$S say "/tidemark now" || fail "second tidemark now"
+until_compactions 2 || fail "no second compaction"
+[ "$(in_summary "THE-RATE-TABLE")" = 1 ] || fail "the setting is missing from the second summary request"
+[ "$(in_summary "Also keep: the EXACT-SQL")" = 0 ] || fail "the wish was used twice"
+echo "keeptest: PASS"
