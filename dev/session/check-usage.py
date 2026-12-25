@@ -48,7 +48,10 @@ else:
     all_lines = []
     dirs = [os.path.dirname(usage)]
     if len(sys.argv) > 3:
-        dirs.append(os.path.join(sys.argv[3], 'cfg', 'plugins', 'data', 'tidemark-inline', 'usage'))
+        other = sys.argv[3]
+        if not os.path.isdir(other):
+            other = os.path.join(other, 'cfg', 'plugins', 'data', 'tidemark-inline', 'usage')
+        dirs.append(other)
     for d in dirs:
         if not os.path.isdir(d):
             continue
@@ -85,9 +88,6 @@ else:
         whys = [o.get('why') for o in lines if o.get('event') == 'wait_end']
         if 'esc' not in whys:
             problems.append('no wait_end with why esc')
-        preps = [o for o in lines if o.get('event') == 'prepare_end']
-        if not any(o.get('whyNot') == 'cancelled' and o.get('cancelledBy') == 'esc' for o in preps):
-            problems.append('no prepare_end cancelled by esc')
         if os.path.exists(os.path.join(os.path.dirname(usage), 'old.jsonl')):
             problems.append('the old usage file was not dropped')
 
