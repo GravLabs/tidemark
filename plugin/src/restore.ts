@@ -3,8 +3,8 @@
 
 import { Status, Verdict, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
 
-/** Most unasked items in the note: the map prompt asks for 12 in all. */
-const UNCHECKED_MAX = 12
+/** Most unasked items in the note: the map prompt asks for 40 findings at most. */
+const UNCHECKED_MAX = 40
 /** Longest text of one item in the note. */
 const ITEM_MAX = 600
 

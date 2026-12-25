@@ -21,7 +21,9 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
    294,000. It is read live.
 3. **An automatic compaction is never skipped.** Skipping near the hard limit left the test session stuck on "Context limit
    reached". The hook makes the map and then lets the compaction run.
-4. **One question for every map entry, up to 12.** What is not asked about cannot be found missing.
+4. **One question for every important map entry, up to 12.** What is not asked about cannot be found missing. Small findings
+   along the way are too many for that: the map lists up to 40, and three of the questions sample them. When the sample or
+   anything else was lost, all of them go into the note.
 5. **The person can add to the compaction instructions, not replace them.** A wish behind `/tidemark now` counts once, the
    setting "Also keep" every time. Replacing ours could make every summary worse without anyone noticing. The map holds only
    short items, so large things, such as exact SQL, can only survive in the summary.
@@ -118,8 +120,9 @@ The map is a list of short entries that point to sources rather than copying the
 }
 ```
 
-- Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`.
-- One probe for every map entry, up to 12 . What is not asked about
+- Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`,
+  `finding` (something small that nobody acted on).
+- One probe for every important entry, up to 12, three of them for findings when there are any. What is not asked about
   cannot be found missing, so it is never put back. `goal` and `next_step` are required. The others are used when the
   conversation has them.
 - `reference` probes use `"grade": "exact"`. The expected value must appear word for word in the conversation.
