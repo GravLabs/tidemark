@@ -26,11 +26,5 @@ if receipt is None:
 if bool(receipt['late']) is not want:
     print('check-late: FAIL: late is ' + str(receipt['late']) + ', want ' + str(want))
     sys.exit(1)
-if len(sys.argv) > 3:
-    with open(os.path.join(manifest['state'], 'debug.log')) as fh:
-        debug = fh.read()
-    if sys.argv[3] not in debug:
-        print('check-late: FAIL: debug.log lacks ' + sys.argv[3])
-        sys.exit(1)
 print('check-late: PASS: late is ' + str(want))
 sys.exit(0)

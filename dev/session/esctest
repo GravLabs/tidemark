@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Esc in a real terminal: it cancels our own preparation, and it still
+# interrupts a normal reply. The test kit cannot press keys, so this is the
+# only proof. Exits 0 or 1, always cleans up.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export TIDEMARK_MANIFEST="$HERE/.manifest-esctest.json"
+S="python3 $HERE/session.py"
+
+cleanup() { $S stop >/dev/null 2>&1 || true; rm -f "$TIDEMARK_MANIFEST"; }
+trap cleanup EXIT
+fail() { echo "esctest: FAIL: $*"; $S show 20; exit 1; }
+# Wait until the screen shows some text, 20 seconds at most.
+see() { for _ in $(seq 100); do $S show 40 | grep -qi "$1" && return 0; sleep 0.2; done; return 1; }
+count() { python3 -c "
+import json, sys
+m = json.load(open('$TIDEMARK_MANIFEST'))
+print(sum(json.loads(l)['kind'] == '$1' for l in open(m['state'] + '/api.log')))"; }
+replies() { python3 -c "
+import json, sys
+d = json.load(open('$HERE/replies-now.json')); d.update(delayMs=$1, turnDelayMs=$2); print(json.dumps(d))"; }
+
+$S start || fail "start"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST" || fail "prompt one"
+$S wait-log "PROMPT-ONE" || fail "prompt one never reached the API"
+sleep 2
+$S set-replies "$(replies 4000 0)" || fail "replies"
+$S say "/tidemark now" || fail "tidemark now"
+$S wait-kind fork || fail "no preparation"
+$S key Escape || fail "escape"
+see "TIDEMARK: cancelled." || fail "Esc did not cancel the preparation"
+sleep 9
+[ "$(count summarize)" = 0 ] || fail "it compacted after Esc"
+# The log shows a request once it is answered: the map, and the baseline quiz
+# that Esc cut off. A third would be a preparation that started again.
+[ "$(count fork)" -le 2 ] || fail "it asked again after Esc"
+
+$S set-replies "$(replies 0 8000)" || fail "slow replies"
+$S say "PROMPT-TWO a slow one" || fail "prompt two"
+# The log shows a request only once it is answered, so do not wait for it.
+sleep 3
+$S show 40 | grep -q "esc to interrupt" || fail "the slow reply was not running"
+$S key Escape || fail "second escape"
+# The reply takes 8 seconds. With nothing answered yet, Claude Code prints no
+# word about it: it stops and puts the prompt back in the box.
+sleep 1.5
+$S show 40 | grep -q "esc to interrupt" && fail "Esc no longer interrupts a reply"
+$S show 40 | grep -q "PROMPT-TWO" || fail "the interrupted prompt is gone"
+echo "esctest: PASS"

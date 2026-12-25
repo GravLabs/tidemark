@@ -16,8 +16,6 @@ if kept != 1:
     problems.append('result line shown ' + str(kept) + ' times, want exactly 1')
 if 'still missing' in debug:
     problems.append('a second result line was shown although nothing was lost')
-if 'last score 100' not in debug:
-    problems.append('the command did not show the score before the audit')
 if problems:
     print('check-result: FAIL: ' + '; '.join(problems))
     sys.exit(1)

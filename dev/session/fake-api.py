@@ -193,6 +193,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 fork_tokens = all_replies.get('tokensAfter2', all_replies.get('tokensAfter'))
             else:
                 fork_tokens = all_replies.get('tokens' + phase)
+        if kind == 'turn' and all_replies.get('turnDelayMs'):
+            time.sleep(float(all_replies['turnDelayMs']) / 1000.0)
         if kind == 'grader':
             text = pick_fork(all_replies.get('grader', '{"grades": []}'), 'grader')
             text = filter_ids(text, asked_grade_ids(joined), 'grades')

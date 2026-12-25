@@ -125,6 +125,10 @@ def cmd_start(plugin_dir=None, no_data=False):
     state = os.path.join(root, 'state')
     for d in (home, cfg, proj, state):
         os.makedirs(d)
+    # Claude Code settings for this run, as JSON, for tests that need some.
+    if os.environ.get('TIDEMARK_SETTINGS'):
+        with open(os.path.join(cfg, 'settings.json'), 'w') as f:
+            f.write(os.environ['TIDEMARK_SETTINGS'])
     tmux_name = 'tidemark-' + os.path.basename(root)
 
     # Record the run as soon as the temporary folder exists, and add the
