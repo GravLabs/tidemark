@@ -80,6 +80,8 @@ class Session:
             f.write(text)
         env, args = environment(engine, self.root)
         if resume:
+            if engine == 'local':
+                env['CLAUDE_CODE_MAX_CONTEXT_TOKENS'] = '512000'
             args = [*args, '--resume', resume(env.get('CLAUDE_CONFIG_DIR') or os.path.join(env['HOME'], '.claude'), self.proj)]
         # The start script reads the environment from a private file, so no token appears in a process list.
         start = os.path.join(self.root, 'start.json')
