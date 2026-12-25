@@ -31,7 +31,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-CLAUDE = os.path.expanduser('~/.local/share/claude/versions/2.1.357')
+# The pinned build, or another one to check (the same variable as check.sh).
+CLAUDE = os.environ.get('TIDEMARK_CLAUDE') or os.path.expanduser('~/.local/share/claude/versions/2.1.357')
 MANIFEST = os.environ.get('TIDEMARK_MANIFEST', '/tmp/tidemark-session-run.json')
 TIMEOUT = 60
 
