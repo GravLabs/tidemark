@@ -3,7 +3,7 @@
 import type { Register } from 'claude-code'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline } from '../src/grade'
-import { findingsPrompt, lostFindings, parseFindings } from '../src/findings'
+import { findingsPrompt, lostFindings, parseFindings, usableFindings } from '../src/findings'
 import { compactInstructions } from '../src/instructions'
 import { gapNote, uncheckedEntries } from '../src/restore'
 
@@ -91,8 +91,9 @@ async function measure($: any, cfg: any): Promise<void> {
   rec.model = await $.session.model()
   const talk = JSON.stringify(await $.session.messages({ as: 'api' }))
   let kept: any[] = []
+  let dropped: any[] = []
   let problem: string | undefined
-  const findings = cfg.bare ? Promise.resolve([]) : fork($, 'findings', findingsPrompt()).then(parseFindings, () => [])
+  const findings = cfg.bare ? Promise.resolve([]) : fork($, 'findings', findingsPrompt()).then((text) => usableFindings(parseFindings(text), talk), () => [])
   // bare: only the compaction and the hidden questions, without the plugin's part.
   for (let i = 0; i < 2 && !rec.map && !cfg.bare; i++) {
     const m: any = parseMap(await fork($, 'map', mapPrompt(problem)))
@@ -102,6 +103,7 @@ async function measure($: any, cfg: any): Promise<void> {
     if (!hasRequired(v.kept)) { problem = 'The first reply left out a goal probe, a next_step probe, or had fewer than 4 usable probes. Send the whole map again as JSON only.'; rec.mapProblems.push('kept ' + v.kept.map(p => p.kind).join(',')); continue }
     rec.map = m.value
     kept = v.kept
+    dropped = v.dropped
   }
   if (rec.map) {
     const b = await quiz($, 'before', kept)
@@ -126,8 +128,8 @@ async function measure($: any, cfg: any): Promise<void> {
   rec.findings = { listed: rec.map?.findings?.length ?? 0, lost: left.length }
   const wrong = (grades ?? []).some((g: any) => g.verdict !== 'correct')
   if (cfg.restore && grades && (wrong || left.length > 0)) {
-    // As the plugin does: entries no kept question tests go into the note as well.
-    const unchecked = wrong ? uncheckedEntries(rec.map, kept, new Set()) : []
+    // As the plugin does: entries whose question was thrown out for a harmless reason go into the note as well.
+    const unchecked = wrong ? uncheckedEntries(rec.map, dropped) : []
     rec.note = gapNote(rec.map, grades, '', unchecked, left)
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: rec.note }] } })
   }

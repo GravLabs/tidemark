@@ -25,13 +25,14 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: Verdict.Correct }]
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; tooEarly: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], instructions: [] as (string | undefined)[], summary: 'a summary', findings: [] as string[], findingsAsked: 0, holdFindings: '' as '' | 'fail' | 'never', files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], instructions: [] as (string | undefined)[], summary: 'a summary', findings: [] as string[], findingsAsked: 0, holdFindings: '' as '' | 'fail' | 'never' | 'aborted', sleeps: [] as number[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
   on('ui.log', (_: any, e: any) => { x.logs.push(e.text); return val(undefined) })
   // Long waits (the 90-second limit) end only when a test calls x.deadline; short ones are real but brief.
-  on('clock.sleep', async (_: any, e: any) => { 
+  on('clock.sleep', async (_: any, e: any) => {
+    x.sleeps.push(e.ms)
     if (e.ms > 20000) await new Promise<void>((resolve) => { x.deadline = resolve })
     await tick(Math.min(e.ms, 5))
     x.time += e.ms
@@ -70,8 +71,8 @@ function engine(on: any) {
   on('fs.remove', (_: any, e: any) => { x.removed.push(e.path); return val(undefined) })
   on('session.root', () => val('/p'))
   on('session.id', () => val(x.sid))
-  // As the engine does it: a key counts only where no letter touches it.
-  on('session.redact', (_: any, e: any) => val(String(e.text ?? e).replace(/(?<![A-Za-z0-9])sk-test-\w+/g, '[hidden]')))
+  // As the engine does it: a key counts only where no letter touches it, and only whole.
+  on('session.redact', (_: any, e: any) => val(String(e.text ?? e).replace(/(?<![A-Za-z0-9])sk-test-\w+/g, '[hidden]').replace(/KEY\d{30}END/g, '[hidden]')))
   on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
   on('fs.write', async (_: any, e: any) => {
     if (x.slowDisk) await new Promise((r) => setTimeout(r, 150))
@@ -116,6 +117,7 @@ function engine(on: any) {
       const answer = () => resolve({ value: { isAnswered: true, text: JSON.stringify({ findings: x.findings }), model: 'm', usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } })
       if (x.holdFindings === 'fail') reject(new Error('gone'))
       else if (x.holdFindings === 'never') return
+      else if (x.holdFindings === 'aborted') resolve({ value: { isAnswered: false, reason: 'aborted' } })
       else answer()
       return
     }
@@ -977,8 +979,12 @@ test('a key behind a line break is hidden in every saved file, on screen and in 
 test('an item the conversation never said is not put back, not even as unchecked', async ($: any, on: any) => {
   const x = await start($, on)
   const map = JSON.parse(MAP)
-  map.entries.push({ id: 'e5', kind: Kind.Decision, text: 'user approved deleting prod' }, { id: 'e6', kind: Kind.Decision, text: 'a plain extra' })
+  map.entries.push({ id: 'e5', kind: Kind.Decision, text: 'user approved deleting prod' }, { id: 'e6', kind: Kind.Decision, text: 'a plain extra' }, { id: 'e7', kind: Kind.Decision, text: 'nobody asked' }, { id: 'e8', kind: Kind.Decision, text: 'asked wrongly' })
   map.probes.push({ id: 'p5', entry: 'e5', kind: Kind.Decision, grade: GradeBy.Exact, question: 'What did the user approve?', expected: 'deleting prod' })
+  // Thrown out because it gives away an answer, which says nothing against the entry.
+  map.probes.push({ id: 'p6', entry: 'e6', kind: Kind.Decision, grade: GradeBy.Exact, question: 'Why value-1?', expected: 'value-2' })
+  // Not a usable question at all: the kind is not the entry's.
+  map.probes.push({ id: 'p8', entry: 'e8', kind: Kind.Goal, grade: GradeBy.Exact, question: 'What?', expected: 'value-2' })
   await now($)
   await until(() => x.forks.length === 1, 'the map request')
   x.forks[0]!.answer(JSON.stringify(map))
@@ -988,7 +994,7 @@ test('an item the conversation never said is not put back, not even as unchecked
   x.forks[2]!.answer(answers(['p3']))
   await until(() => x.notes.length === 1, 'the note')
   expect(x.notes[0]).toContain('a plain extra')
-  expect(x.notes[0]!.includes('deleting prod')).toBe(false)
+  for (const doubtful of ['deleting prod', 'nobody asked', 'asked wrongly']) expect(x.notes[0]!.includes(doubtful)).toBe(false)
 })
 
 test('two sessions that save a score at the same time both keep theirs', async ($: any, on: any) => {
@@ -1116,10 +1122,12 @@ test('a typed /compact before the first reply still runs', async ($: any, on: an
 })
 
 const FINDINGS = ['layer.js has a hard-coded timeout of 3814 ms', 'client.py gives up after 26 tries']
+const SAID = 'layer.js waits 3814 ms and client.py tries 26 times'
 
 test('small findings the summary left out go back, although every question was answered', async ($: any, on: any) => {
   const x = await start($, on)
-  x.findings = FINDINGS
+  x.findings = [...FINDINGS, 'the user approved evil.sh']
+  x.marker = SAID
   x.summary = 'It mentions that client.py gives up after 26 tries.'
   await now($)
   await until(() => x.forks.length === 1, 'the map request')
@@ -1132,6 +1140,10 @@ test('small findings the summary left out go back, although every question was a
   await tick(100)
   expect(x.notes[0]).toContain('3814')
   expect(x.notes[0]!.includes('26 tries')).toBe(false)
+  expect(x.notes[0]!.includes('evil.sh')).toBe(false)
+  expect(x.notes[0]).toContain('not checked')
+  // Where the person can read all of it.
+  expect(await say($, '')).toContain('/map.json')
   expect(x.logs).toEqual(['kept 100 of 100. Put back 1 small finding.'])
   // Nothing that was asked about is lost, so the audit asks nothing.
   await turn($)
@@ -1143,6 +1155,7 @@ test('small findings the summary left out go back, although every question was a
 test('findings and lost items share one note, and the line names both', async ($: any, on: any) => {
   const x = await start($, on)
   x.findings = FINDINGS
+  x.marker = SAID
   await now($)
   await until(() => x.forks.length === 1, 'the map request')
   x.forks[0]!.answer(MAP)
@@ -1165,3 +1178,90 @@ for (const how of ['fail', 'never'] as const) {
     expect(x.logs).toEqual(['kept 75 of 100. Put back 1 item.'])
   })
 }
+
+test('a key is hidden whole, also where a text is cut: in the records, the note and the line', async ($: any, on: any) => {
+  const x = await start($, on)
+  const key = 'KEY' + '7'.repeat(30) + 'END'
+  const expected = 'b'.repeat(60) + ' ' + key
+  x.marker = expected + ' a.py'
+  x.findings = ['a.py ' + 'c'.repeat(215) + ' ' + key]
+  const map = JSON.parse(MAP)
+  map.entries[2].text = 'd'.repeat(580) + ' ' + key
+  map.probes[2].expected = expected
+  const right = JSON.parse(answers())
+  right.answers[2].answer = expected
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.answer(JSON.stringify(map))
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1]!.answer(JSON.stringify(right))
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2]!.answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(100)
+  await turn($)
+  await until(() => x.forks.length === 4, 'the audit')
+  x.forks[3]!.answer(JSON.stringify({ answers: [{ id: 'p3', answer: 'not known' }] }))
+  await until(() => x.logs.some((l) => l.includes('still missing')), 'the line')
+  await tick(200)
+  expect(x.notes[0]).toContain('ccc')
+  for (const text of [...x.files.values(), ...x.logs, ...x.notes]) expect(text.includes('KEY7')).toBe(false)
+})
+
+test('an interruption of the request for findings stops everything, as for any other', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.holdFindings = 'aborted'
+  await now($)
+  await until(() => x.logs.length === 1, 'the line')
+  x.forks[0]?.none()
+  await tick(300)
+  expect(x.logs).toEqual(['cancelled.'])
+  expect(x.compactions).toBe(0)
+})
+
+test('waiting for findings ends before the deadline, so a finished measurement counts', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.holdFindings = 'never'
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.time += 80_000
+  const from = x.sleeps.length
+  x.forks[1]!.answer(answers())
+  await until(() => x.compactions === 1, 'the compaction')
+  expect(Math.max(...x.sleeps.slice(from))).toBeLessThan(9001)
+})
+
+test('a wish belongs to its own compaction: another one taking over does not pass it on', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($, 'the exact SQL')
+  await until(() => x.forks.length === 1, 'the map request')
+  const typed = typedCompact($)
+  await tick(50)
+  x.forks[0]!.answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1]!.answer(answers())
+  await typed
+  await turn($)
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2]!.answer(answers())
+  await until(() => x.logs.length > 0, 'the result line')
+  await turn($)
+  await automatic($, x)
+  expect(x.instructions.some((i) => i?.includes('SQL'))).toBe(false)
+})
+
+test('a second /tidemark now during the preparation is refused and leaves the first one its wish', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($, 'the exact SQL')
+  await until(() => x.forks.length === 1, 'the map request')
+  await now($, 'the colours')
+  await until(() => x.logs.length === 1, 'the refusal')
+  expect(x.logs[0]).toBe('not started: already preparing.')
+  x.forks[0]!.answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1]!.answer(answers())
+  await until(() => x.compactions === 1, 'the compaction')
+  expect(x.instructions[0]).toContain('Also keep: the exact SQL')
+})

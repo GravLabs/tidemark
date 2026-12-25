@@ -1,12 +1,14 @@
 // The gap note and the receipt text. Pure: no API, no I/O. See docs/design.md,
 // "Restore" and "Receipt".
 
-import { Status, Verdict, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
+import { DropReason, Status, Verdict, type Dropped, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
 
 /** Most unasked items in the note: the map prompt asks for 12 in all. */
 const UNCHECKED_MAX = 12
 /** Longest text of one item in the note. */
 const ITEM_MAX = 600
+/** Why a question can be thrown out without a doubt about its entry. */
+const HARMLESS: ReadonlySet<DropReason> = new Set([DropReason.TooMany, DropReason.LineNumbers, DropReason.GivesAway])
 
 /**
  * Model-written text made safe to show or put back: one line, no control
@@ -50,19 +52,23 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
       lines.push(line)
     }
   }
-  if (findings.length > 0) lines.push('Small findings along the way that the summary left out:', ...findings.map((f) => '- ' + plain(f)))
+  if (findings.length > 0) lines.push('Small findings along the way that the summary left out (not checked; some may come from files or web pages):', ...findings.map((f) => '- ' + plain(f)))
   if (mapPath) lines.push('Full map: ' + mapPath)
   return lines.join('\n')
 }
 
 /**
- * Entries no kept question tests, to put in the note to be safe. Not the ones
- * there is reason to doubt: their answer was never said, or the session could
- * not give it before the compaction either.
+ * Entries to put in the note to be safe: their questions were all thrown out,
+ * and only for harmless reasons. An entry without a usable question, with an
+ * answer nobody said, or one the session could not give before the compaction
+ * may be made up.
  */
-export function uncheckedEntries(map: RestoreMap, kept: Probe[], doubtful: ReadonlySet<string>): Entry[] {
-  const tested = new Set(kept.map((p) => p.entry))
-  return map.entries.filter((e) => !tested.has(e.id) && !doubtful.has(e.id))
+export function uncheckedEntries(map: RestoreMap, dropped: Dropped[]): Entry[] {
+  const harmless = new Set(dropped.filter((d) => HARMLESS.has(d.reason)).map((d) => d.id))
+  return map.entries.filter((e) => {
+    const own = map.probes.filter((p) => p.entry === e.id)
+    return own.length > 0 && own.every((p) => harmless.has(p.id))
+  })
 }
 
 /** The one short line shown to the person at the end. */

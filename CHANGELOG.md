@@ -6,12 +6,15 @@
   lists up to 40 of them, looks each one up in the new summary, and puts back what is missing.
 - Summaries are asked to copy names, numbers, paths and table rows exactly. Of the wordings we compared in large sessions, this
   one kept the most.
+- `/tidemark` shows where the last map is saved, so you can read what was put back.
 - One bad line in the model's reply costs that line and no longer the whole measurement.
 - Every release publishes the same [metrics](docs/metrics.md).
 - `/tidemark now the exact SQL` asks this one summary to keep that as well. The new setting "Also keep" does it for every
   compaction TIDEMARK starts. Both are added to TIDEMARK's own instructions.
 - `/tidemark now` before the first reply of a resumed session compacted without measuring. It now says to send one message
   first.
+- Security: an item is no longer put back when its question was unusable, since it may be made up. Texts are now redacted
+  before they are shortened: a key cut in half was shown and saved.
 - An unknown word behind `/tidemark` says what there is, instead of showing the state.
 - A compaction in the first moment of a session is recorded too, when usage recording is on.
 - Under the hood: named values instead of fixed words in the code, one place for each step, and no type warnings.
