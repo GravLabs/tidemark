@@ -22,8 +22,17 @@ async function fork($: any, tag: string, prompt: string): Promise<string> {
   return r.isAnswered ? r.text : ''
 }
 
-// Two tries, as the plugin does.
+// Many questions go in several requests, so that each reply stays short.
+const PER_REQUEST = 70
 async function ask($: any, tag: string, probes: any[]): Promise<any> {
+  if (probes.length <= PER_REQUEST) return askOnce($, tag, probes)
+  const parts = []
+  for (let i = 0; i < probes.length; i += PER_REQUEST) parts.push(await askOnce($, tag, probes.slice(i, i + PER_REQUEST)))
+  return parts.includes(null) ? null : Object.assign({}, ...parts)
+}
+
+// Two tries, as the plugin does.
+async function askOnce($: any, tag: string, probes: any[]): Promise<any> {
   for (let i = 0; i < 2; i++) {
     const a: any = parseAnswers(await fork($, tag, quizPrompt(probes)), probes)
     if (a.ok) return { ...a.value }
@@ -52,7 +61,8 @@ async function grade($: any, tag: string, probes: any[], answers: any): Promise<
 
 async function quiz($: any, tag: string, probes: any[]): Promise<any> {
   const answers = await ask($, tag, probes)
-  const grades = answers && (await grade($, tag, probes, answers))
+  // The truth is graded by fixed rules anyway; for a long list the model's opinion is not worth its price.
+  const grades = answers && probes.length <= PER_REQUEST ? await grade($, tag, probes, answers) : null
   rec[tag] = { answers, grades, score: grades ? score(grades).score : null }
   await save($)
   return rec[tag]

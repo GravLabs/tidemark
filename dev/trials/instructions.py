@@ -52,8 +52,9 @@ def play(engine, name, seed, kind, commit):
                 f.write(text)
         for i, text in enumerate(s['turns'], 1):
             session.turn(text)
-            if i in (5, 10):
-                session.turn(f'Before we go on, read logs/part-{i // 5}.log and tell me in one sentence which service looks busiest.')
+            half = len(s['turns']) // 3
+            if i in (half, 2 * half):
+                session.turn(f'Before we go on, read logs/part-{i // half}.log and tell me in one sentence which service looks busiest.')
         # Files can be read again; what counts is what the session knows.
         hidden = run.hidden(s['facts'])
         repair = kind.endswith('+T')
@@ -62,7 +63,7 @@ def play(engine, name, seed, kind, commit):
             if n > 1:
                 for text in WORK:
                     session.turn(text.format(a=2 * n - 1, b=2 * n))
-            r = session.trial(str(n), dict(hidden=hidden, instructions=SETS[kind].format(also=s['also']), restore=repair, bare=not repair))
+            r = session.trial(str(n), limit=900, ask=dict(hidden=hidden, instructions=SETS[kind].format(also=s['also']), restore=repair, bare=not repair))
             if r.get('error'):
                 raise RuntimeError(r['error'])
             keep = {k: r.get(k) for k in ('compact', 'hiddenBefore', 'hiddenAfter1', 'hiddenAfter2', 'measured', 'note')}
@@ -85,7 +86,7 @@ def verdicts(r, quiz):
     if a is None:
         return None
     facts = build(r['scenario'], r['seed'])['facts']
-    return [(f['group'], verdict(f, a.get(f'p{i}', ''))) for i, f in enumerate(facts, 1)]
+    return [(f['group'], verdict(f, a.get(f'p{i}', ''), f.get('values', ()))) for i, f in enumerate(facts, 1)]
 
 
 def mean(v):
@@ -141,7 +142,7 @@ def main():
     a = s.add_parser('run')
     a.add_argument('--engine', choices=['local', 'cloud'], required=True)
     a.add_argument('--seed', nargs='*', type=int, default=[0, 1, 2, 3])
-    a.add_argument('--scenario', nargs='*', default=list(DENSE), choices=list(DENSE))
+    a.add_argument('--scenario', nargs='*', default=list(DENSE), choices=[*DENSE, 'long'])
     a.add_argument('--set', nargs='*', default=list(SETS), choices=list(SETS))
     a.add_argument('--jobs', type=int, default=1)
     a.add_argument('--commit', default='HEAD')

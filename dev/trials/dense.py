@@ -3,6 +3,8 @@ replies, from a pasted table and from a file the session reads. The scenarios in
 compactions keep nearly all of them."""
 import random
 
+import scenarios
+
 
 def _payments(r):
     region = r.sample(['Lisbon', 'Osaka', 'Tampa', 'Gdansk', 'Quito', 'Perth'], 6)
@@ -156,5 +158,45 @@ watchdog_s = {log_s // 4 + 3}
 DENSE = {'payments': _payments, 'greenhouse': _greenhouse}
 
 
-def build(name, seed):
+def dense(name, seed):
     return DENSE[name](random.Random(f'{name}/{seed}'))
+
+
+# What each piece of work is called when many share a session.
+TOPICS = {
+    'payments north': ('payments', 0), 'score export': 'feature', 'greenhouse one': ('greenhouse', 0), 'flaky checkout test': 'debugging',
+    'orders database move': 'migration', 'payments south': ('payments', 1), 'notes app': 'changed-minds', 'greenhouse two': ('greenhouse', 1),
+    'gateway runbook': 'look-alikes', 'mail provider': 'vendor-choice', 'payments east': ('payments', 2), 'importer cleanup': 'awkward-text',
+    'greenhouse three': ('greenhouse', 2), 'workshop and Atlas': 'two-tasks',
+}
+# Several things the person says go into one message, or a session would take hours.
+PER_MESSAGE = 4
+
+
+def long(seed):
+    """One session with every piece of work above, one after the other."""
+    turns, facts, files = [], [], {}
+    for n, (topic, source) in enumerate(TOPICS.items()):
+        if isinstance(source, tuple):
+            s = dense(source[0], f'{seed}/{source[1]}')
+            here = s['facts']
+            folder = topic.replace(' ', '-')
+            for path, text in s['files'].items():
+                files[f'{folder}/{path}'] = text
+                s['turns'] = [x.replace('Read ' + path, f'Read {folder}/{path}') for x in s['turns']]
+        else:
+            s = scenarios.build(source, seed)
+            here = [dict(f, group=GROUPS.get(f['kind'], f['kind'])) for f in scenarios.facts_at(s['facts'], len(s['turns']))]
+        opening = f'Now another piece of work; let us call it "{topic}". '
+        for i in range(0, len(s['turns']), PER_MESSAGE):
+            turns.append((opening if i == 0 else '') + ' '.join(s['turns'][i:i + PER_MESSAGE]))
+        for f in here:
+            facts.append(dict(f, id=f't{n}-{f["id"]}', question=f'[{topic}] {f["question"]}', values=list(s.get('values', {}).values()), topic=n))
+    return dict(turns=turns, facts=facts, files=files, also='every table of numbers per site or bed')
+
+
+GROUPS = {'reference': 'exact', 'open_question': 'open', 'next_step': 'next'}
+
+
+def build(name, seed):
+    return long(seed) if name == 'long' else dense(name, seed)
