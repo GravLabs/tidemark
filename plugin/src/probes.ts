@@ -1,17 +1,15 @@
 // Map and probes: the prompts, the parsing and the validation. Pure: no API,
 // no I/O. See docs/design.md, "Map and probe format".
 
-import type { Dropped, Entry, Kind, Parsed, Probe, RestoreMap } from './types'
+import { DropReason, GradeBy, Kind, type Dropped, type Entry, type Parsed, type Probe, type RestoreMap } from './types'
 
 /** One question per map entry, up to this many. */
 const CAP = 12
 
-const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']
+const KINDS: readonly Kind[] = [Kind.Goal, Kind.Decision, Kind.RuledOut, Kind.NextStep, Kind.Reference, Kind.OpenQuestion]
 
 /** No honest reply is longer; reading a huge one would hold up the person's prompts. */
 export const REPLY_MAX = 100_000
-/** Why a probe whose answer the conversation does not contain is dropped. */
-export const NOT_SAID = 'expected text not found in the conversation'
 
 /** The inside of the first closed code fence. By search, not by regex: that took minutes on an unclosed one. */
 function fenced(text: string): string | null {
@@ -107,7 +105,7 @@ function parseProbe(value: unknown, index: number): Parsed<Probe> {
   if (typeof kind !== 'string' || !KINDS.includes(kind as Kind)) {
     return { ok: false, error: `probe "${id}" has unknown kind ${JSON.stringify(kind)}` }
   }
-  if (grade !== 'exact' && grade !== 'model') {
+  if (grade !== GradeBy.Exact && grade !== GradeBy.Model) {
     return { ok: false, error: `probe "${id}" has grade ${JSON.stringify(grade)}; use "exact" or "model"` }
   }
   if (typeof question !== 'string') return { ok: false, error: `probe "${id}" has no question` }
@@ -168,25 +166,25 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
   const valid: Probe[] = []
   for (const probe of map.probes) {
     if (probe.question.trim() === '') {
-      dropped.push({ id: probe.id, reason: 'empty question' })
+      dropped.push({ id: probe.id, reason: DropReason.NoQuestion })
       continue
     }
     if (probe.expected.trim() === '') {
-      dropped.push({ id: probe.id, reason: 'empty expected answer' })
+      dropped.push({ id: probe.id, reason: DropReason.NoAnswer })
       continue
     }
     // The conversation is JSON, where a quote, a backslash or a line break is escaped.
     const said = [probe.expected, JSON.stringify(probe.expected).slice(1, -1)].some((s) => conversation.includes(s))
-    if (probe.grade === 'exact' && !said) {
-      dropped.push({ id: probe.id, reason: NOT_SAID })
+    if (probe.grade === GradeBy.Exact && !said) {
+      dropped.push({ id: probe.id, reason: DropReason.NotSaid })
       continue
     }
-    if (probe.grade === 'exact' && /:\d+(-\d+)?$/.test(probe.expected)) {
-      dropped.push({ id: probe.id, reason: 'line numbers are not stable' })
+    if (probe.grade === GradeBy.Exact && /:\d+(-\d+)?$/.test(probe.expected)) {
+      dropped.push({ id: probe.id, reason: DropReason.LineNumbers })
       continue
     }
     if (allExpected.some((expected) => probe.question.includes(expected))) {
-      dropped.push({ id: probe.id, reason: 'question gives away an answer' })
+      dropped.push({ id: probe.id, reason: DropReason.GivesAway })
       continue
     }
     valid.push(probe)
@@ -194,12 +192,12 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
 
   // At most CAP, in their original order, never cutting goal or next_step to
   // make room.
-  const isRequired = (p: Probe) => p.kind === 'goal' || p.kind === 'next_step'
+  const isRequired = (p: Probe) => p.kind === Kind.Goal || p.kind === Kind.NextStep
   let room = CAP - valid.filter(isRequired).length
   const chosen = valid.filter((p) => isRequired(p) || room-- > 0).slice(0, CAP)
   const chosenIds = new Set(chosen.map((p) => p.id))
   for (const probe of valid) {
-    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: `over the ${CAP}-probe cap` })
+    if (!chosenIds.has(probe.id)) dropped.push({ id: probe.id, reason: DropReason.TooMany })
   }
   kept.push(...chosen)
   return { kept, dropped }
@@ -208,8 +206,8 @@ export function validateProbes(map: RestoreMap, conversation: string): { kept: P
 export function hasRequired(probes: Probe[]): boolean {
   return (
     probes.length >= 4 &&
-    probes.some((p) => p.kind === 'goal') &&
-    probes.some((p) => p.kind === 'next_step')
+    probes.some((p) => p.kind === Kind.Goal) &&
+    probes.some((p) => p.kind === Kind.NextStep)
   )
 }
 
@@ -267,7 +265,7 @@ export function mapPrompt(problem?: string): string {
 
 export function quizPrompt(probes: Probe[]): string {
   const lines = probes.map((p) =>
-    `- ${p.id}: ${p.question}${p.grade === 'exact' ? ' (reply with the bare value only)' : ''}`,
+    `- ${p.id}: ${p.question}${p.grade === GradeBy.Exact ? ' (reply with the bare value only)' : ''}`,
   )
   // The example carries the real ids: a model that copies a placeholder id
   // turns every right answer into "not known".

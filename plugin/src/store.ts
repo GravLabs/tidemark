@@ -1,7 +1,7 @@
 // Records: what a cycle writes and where. Pure: no API, no I/O; the caller
 // writes through $.fs. See docs/design.md, "Files".
 
-import type { Grade, Probe, RestoreMap, Score } from './types'
+import { Status, type Grade, type Probe, type RestoreMap, type Score } from './types'
 import { hash12 } from './usage'
 
 /** How many cycles a project keeps; older ones are deleted. */
@@ -11,11 +11,11 @@ export const CYCLE_FILES = ['map.json', 'probes.json', 'receipt.json']
 
 export type Receipt = {
   n: number
-  status: 'KEPT' | 'RESTORED' | 'PARTIAL' | 'UNCHECKED' | 'UNMEASURED'
+  status: Status.Kept | Status.Restored | Status.Partial | Status.Unchecked | Status.Unmeasured
   score: Score
   grades: Grade[]
   answers: Record<string, string>
-  audit: { status: 'RESTORED' | 'PARTIAL'; missing: string[] } | null
+  audit: { status: Status.Restored | Status.Partial; missing: string[] } | null
   versions: { claudeCode: string; model: string }
   usage: { before: number | null; after: number | null; quizInput: number | null }
   timings: { preparedMs: number | null; compactedMs: number | null; quizMs: number | null }

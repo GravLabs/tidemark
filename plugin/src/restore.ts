@@ -1,7 +1,7 @@
 // The gap note and the receipt text. Pure: no API, no I/O. See docs/design.md,
 // "Restore" and "Receipt".
 
-import type { Entry, Grade, Probe, RestoreMap, Score } from './types'
+import { Status, Verdict, type Entry, type Grade, type Probe, type RestoreMap, type Score } from './types'
 
 /** Most unasked items in the note: the map prompt asks for 12 in all. */
 const UNCHECKED_MAX = 12
@@ -23,7 +23,7 @@ export function plain(text: string, max = ITEM_MAX): string {
  * partial, with corrections for wrong ones, plus the path of the full map.
  */
 export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unchecked: Entry[] = []): string {
-  const lost = grades.filter((g) => g.verdict !== 'correct')
+  const lost = grades.filter((g) => g.verdict !== Verdict.Correct)
   const byEntry = new Map(map.entries.map((e) => [e.id, e]))
   // The note arrives as the person's message, but its text was written by the
   // model, partly from files and web pages. So it says what it is.
@@ -37,7 +37,7 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
     const entry = byEntry.get(probe.entry)
     if (!entry) continue
     let line = '- ' + plain(entry.text)
-    if (grade.verdict === 'wrong') line += ' (corrected: ' + plain(probe.expected) + ')'
+    if (grade.verdict === Verdict.Wrong) line += ' (corrected: ' + plain(probe.expected) + ')'
     else if (!entry.text.includes(probe.expected)) line += ' (answer: ' + plain(probe.expected) + ')'
     if (entry.pointer) line += ' [' + plain(entry.pointer, 200) + ']'
     lines.push(line)
@@ -79,8 +79,8 @@ export function restoreDeniedLine(score: Score | null): string {
 }
 
 /** RESTORED only if every lost probe is answered correctly at the audit. */
-export function auditOutcome(lost: Probe[], grades: Grade[]): { status: 'RESTORED' | 'PARTIAL'; missing: string[] } {
+export function auditOutcome(lost: Probe[], grades: Grade[]): { status: Status.Restored | Status.Partial; missing: string[] } {
   const verdict = new Map(grades.map((g) => [g.probe, g.verdict]))
-  const missing = lost.filter((p) => verdict.get(p.id) !== 'correct').map((p) => p.id)
-  return { status: missing.length === 0 ? 'RESTORED' : 'PARTIAL', missing }
+  const missing = lost.filter((p) => verdict.get(p.id) !== Verdict.Correct).map((p) => p.id)
+  return { status: missing.length === 0 ? Status.Restored : Status.Partial, missing }
 }

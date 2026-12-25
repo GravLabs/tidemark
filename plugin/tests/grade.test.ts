@@ -10,10 +10,10 @@ import {
   parseGrades,
   score,
 } from '../src/grade'
-import type { Grade, Probe } from '../src/types'
+import { GradeBy, Kind, Verdict, type Grade, type Probe } from '../src/types'
 
 function probe(id: string, expected: string): Probe {
-  return { id, entry: 'e1', kind: 'goal', grade: 'model', question: 'q', expected }
+  return { id, entry: 'e1', kind: Kind.Goal, grade: GradeBy.Model, question: 'q', expected }
 }
 
 // ---- normalise ----
@@ -60,13 +60,13 @@ test('isNotKnown counts an answer that starts with the phrase and explains itsel
 // ---- gradeExact ----
 
 test('gradeExact misses not-known answers', () => {
-  expect(gradeExact(probe('p1', 'ship it'), 'not known').verdict).toBe('missed')
+  expect(gradeExact(probe('p1', 'ship it'), 'not known').verdict).toBe(Verdict.Missed)
 })
 
 test('gradeExact compares normalised text and never gives partial', () => {
-  expect(gradeExact(probe('p1', 'ship it'), 'ship it').verdict).toBe('correct')
-  expect(gradeExact(probe('p1', 'ship it'), ' "ship it" ').verdict).toBe('correct')
-  expect(gradeExact(probe('p1', 'ship it'), 'ship it tomorrow').verdict).toBe('wrong')
+  expect(gradeExact(probe('p1', 'ship it'), 'ship it').verdict).toBe(Verdict.Correct)
+  expect(gradeExact(probe('p1', 'ship it'), ' "ship it" ').verdict).toBe(Verdict.Correct)
+  expect(gradeExact(probe('p1', 'ship it'), 'ship it tomorrow').verdict).toBe(Verdict.Wrong)
 })
 
 // ---- graderPrompt ----
@@ -74,9 +74,9 @@ test('gradeExact compares normalised text and never gives partial', () => {
 test('graderPrompt asks for the three verdicts and never mentions baseline, quiz or compaction', () => {
   const p = graderPrompt([{ id: 'p1', question: 'q?', expected: 'e', answer: 'a' }])
   expect(p).toContain('"grades"')
-  expect(p).toContain('correct')
-  expect(p).toContain('partial')
-  expect(p).toContain('wrong')
+  expect(p).toContain(Verdict.Correct)
+  expect(p).toContain(Verdict.Partial)
+  expect(p).toContain(Verdict.Wrong)
   expect(p).toContain('p1')
   const lower = p.toLowerCase()
   expect(lower).not.toContain('baseline')
@@ -98,7 +98,7 @@ test('parseGrades accepts bare JSON, fences and prose, in id order', () => {
   const good = '{"grades": [{"id": "p1", "verdict": "correct"}, {"id": "p2", "verdict": "partial"}]}'
   const bare = parseGrades(good, IDS)
   expect(bare.ok).toBe(true)
-  if (bare.ok) expect(bare.value).toEqual([{ probe: 'p1', verdict: 'correct' }, { probe: 'p2', verdict: 'partial' }])
+  if (bare.ok) expect(bare.value).toEqual([{ probe: 'p1', verdict: Verdict.Correct }, { probe: 'p2', verdict: Verdict.Partial }])
 
   const fenced = parseGrades('Here:\n```json\n' + good + '\n```', IDS)
   expect(fenced.ok).toBe(true)
@@ -133,10 +133,10 @@ test('parseGrades fails when there is no JSON', () => {
 
 test('score counts all four verdicts and weights partial at half', () => {
   const grades: Grade[] = [
-    { probe: 'p1', verdict: 'correct' },
-    { probe: 'p2', verdict: 'partial' },
-    { probe: 'p3', verdict: 'wrong' },
-    { probe: 'p4', verdict: 'missed' },
+    { probe: 'p1', verdict: Verdict.Correct },
+    { probe: 'p2', verdict: Verdict.Partial },
+    { probe: 'p3', verdict: Verdict.Wrong },
+    { probe: 'p4', verdict: Verdict.Missed },
   ]
   const s = score(grades)
   expect(s).toEqual({ score: 38, correct: 1, partial: 1, wrong: 1, missed: 1 })
@@ -149,9 +149,9 @@ test('score is null for an empty list', () => {
 test('score rounds', () => {
   // 2 of 3 correct: 66.67 -> 67
   const grades: Grade[] = [
-    { probe: 'p1', verdict: 'correct' },
-    { probe: 'p2', verdict: 'correct' },
-    { probe: 'p3', verdict: 'wrong' },
+    { probe: 'p1', verdict: Verdict.Correct },
+    { probe: 'p2', verdict: Verdict.Correct },
+    { probe: 'p3', verdict: Verdict.Wrong },
   ]
   expect(score(grades).score).toBe(67)
 })
@@ -161,9 +161,9 @@ test('score rounds', () => {
 test('dropFailedBaseline keeps only probes graded correct', () => {
   const probes = [probe('p1', 'a'), probe('p2', 'b'), probe('p3', 'c')]
   const grades: Grade[] = [
-    { probe: 'p1', verdict: 'correct' },
-    { probe: 'p2', verdict: 'partial' },
-    { probe: 'p3', verdict: 'missed' },
+    { probe: 'p1', verdict: Verdict.Correct },
+    { probe: 'p2', verdict: Verdict.Partial },
+    { probe: 'p3', verdict: Verdict.Missed },
   ]
   const kept = dropFailedBaseline(probes, grades)
   expect(kept.map((p) => p.id)).toEqual(['p1'])

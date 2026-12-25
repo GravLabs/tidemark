@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION, USAGE_VERSION, USAGE_MAX_AGE_MS } from '../src/usage'
-import type { Grade, Probe } from '../src/types'
+import { EndedBy, GradeBy, Kind, UsageEvent, Verdict, type Grade, type Probe } from '../src/types'
 
 const BASE = {
   at: '2026-12-25T00:00:00.000Z',
@@ -20,18 +20,18 @@ test('hash12 is twelve hex characters, stable, and differs for different input',
 })
 
 test('usageLine keeps the base fields and the event\'s allowed extras, in order', () => {
-  const line = JSON.parse(usageLine(BASE, 'wait_end', { seconds: 3, why: 'typing' }))
+  const line = JSON.parse(usageLine(BASE, UsageEvent.WaitEnd, { seconds: 3, why: EndedBy.Typing }))
   expect(Object.keys(line)).toEqual([
     'v', 'at', 'session', 'project', 'pluginVersion', 'claudeCodeVersion', 'model', 'event', 'seconds', 'why',
   ])
   expect(line.v).toBe(USAGE_VERSION)
-  expect(line.event).toBe('wait_end')
+  expect(line.event).toBe(UsageEvent.WaitEnd)
   expect(line.seconds).toBe(3)
   expect(line.why).toBe('typing')
 })
 
 test('usageLine drops every field the event does not allow', () => {
-  const line = JSON.parse(usageLine(BASE, 'wait_end', { seconds: 1, why: 'ran', text: 'secret', question: 'q', path: '/p' }))
+  const line = JSON.parse(usageLine(BASE, UsageEvent.WaitEnd, { seconds: 1, why: EndedBy.Ran, text: 'secret', question: 'q', path: '/p' }))
   expect('text' in line).toBe(false)
   expect('question' in line).toBe(false)
   expect('path' in line).toBe(false)
@@ -39,35 +39,36 @@ test('usageLine drops every field the event does not allow', () => {
 })
 
 test('every event carries only its own extras', () => {
-  const cases: [string, string[]][] = [
-    ['session_start', ['auto', 'compactionPoint', 'percentSet']],
-    ['wait_start', ['fill']],
-    ['prepare_end', ['startedBy', 'ok', 'whyNot', 'ms', 'entries', 'questions', 'dropped']],
-    ['compact_end', ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms']],
-    ['quiz_end', ['ok', 'score', 'correct', 'partial', 'wrong', 'missed', 'byKind', 'late', 'ms']],
-    ['restore_end', ['ok', 'putBack', 'unchecked']],
-    ['audit_end', ['passed', 'stillMissing']],
-    ['tokens', ['input', 'cached', 'output']],
-  ]
-  for (const [event, fields] of cases) {
-    const extra: Record<string, unknown> = { text: 'no', [fields[0]]: 1 }
+  const cases: Record<UsageEvent, string[]> = {
+    [UsageEvent.SessionStart]: ['auto', 'compactionPoint', 'percentSet'],
+    [UsageEvent.WaitStart]: ['fill'],
+    [UsageEvent.WaitEnd]: ['seconds', 'why'],
+    [UsageEvent.PrepareEnd]: ['startedBy', 'fill', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
+    [UsageEvent.CompactEnd]: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
+    [UsageEvent.QuizEnd]: ['ok', 'score', 'correct', 'partial', 'wrong', 'missed', 'byKind', 'late', 'ms'],
+    [UsageEvent.RestoreEnd]: ['ok', 'putBack', 'unchecked'],
+    [UsageEvent.AuditEnd]: ['passed', 'stillMissing'],
+    [UsageEvent.Tokens]: ['input', 'cached', 'cacheWrite', 'output'],
+  }
+  for (const event of Object.values(UsageEvent)) {
+    const extra = Object.fromEntries(['text', ...cases[event]].map((field) => [field, 1]))
     const line = JSON.parse(usageLine(BASE, event, extra))
     expect(line.event).toBe(event)
-    expect(line[fields[0]]).toBe(1)
+    for (const field of cases[event]) expect(line[field]).toBe(1)
     expect('text' in line).toBe(false)
-    expect(Object.keys(line).length).toBe(8 + 1)
+    expect(Object.keys(line).length).toBe(8 + cases[event].length)
   }
 })
 
 test('kindCounts counts every kind and verdict, and ignores unknown probes', () => {
   const probes: Probe[] = [
-    { id: 'p1', entry: 'e1', kind: 'goal', grade: 'exact', question: 'q', expected: 'v' },
-    { id: 'p2', entry: 'e2', kind: 'next_step', grade: 'exact', question: 'q', expected: 'v' },
+    { id: 'p1', entry: 'e1', kind: Kind.Goal, grade: GradeBy.Exact, question: 'q', expected: 'v' },
+    { id: 'p2', entry: 'e2', kind: Kind.NextStep, grade: GradeBy.Exact, question: 'q', expected: 'v' },
   ]
   const grades: Grade[] = [
-    { probe: 'p1', verdict: 'correct' },
-    { probe: 'p2', verdict: 'wrong' },
-    { probe: 'p9', verdict: 'missed' },
+    { probe: 'p1', verdict: Verdict.Correct },
+    { probe: 'p2', verdict: Verdict.Wrong },
+    { probe: 'p9', verdict: Verdict.Missed },
   ]
   const counts = kindCounts(grades, probes)
   expect(counts.goal).toEqual({ correct: 1, partial: 0, wrong: 0, missed: 0 })
@@ -92,7 +93,7 @@ test('usageEnabled: a saved choice wins, without one the setting decides', () =>
 
 
 test('the tokens event carries cacheWrite beside cached', () => {
-  const line = JSON.parse(usageLine(BASE, 'tokens', { input: 1, cached: 2, cacheWrite: 3, output: 4 }))
+  const line = JSON.parse(usageLine(BASE, UsageEvent.Tokens, { input: 1, cached: 2, cacheWrite: 3, output: 4 }))
   expect(line.cached).toBe(2)
   expect(line.cacheWrite).toBe(3)
 })
