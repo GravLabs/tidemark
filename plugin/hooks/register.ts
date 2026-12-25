@@ -335,11 +335,11 @@ async function doQuiz($: any): Promise<void> {
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
     const lost = grades.filter((g) => g.verdict !== 'correct').length
-    console.error('TM-DBG quizGraded lost=' + lost)
     // The person sees the result as soon as the quiz is graded, and the
     // command shows it from then on, not after the audit.
     lastScore = score(grades).score
-    $.ui.log(finalLine(score(grades), lost))
+    // With something lost, the line waits until it has been put back.
+    if (lost === 0) $.ui.log(finalLine(score(grades), 0))
     await run($, step(S, { type: 'quizGraded', ok: true, lost }))
   } catch {
     if (cycle !== mine) return
@@ -358,7 +358,6 @@ async function ensureDataDir($: any): Promise<void> {
 }
 
 async function doRestore($: any): Promise<void> {
-  console.error('TM-DBG doRestore entered')
   await ensureDataDir($)
   const mine = cycle
   if (mine === null || mine.map === null) return run($, step(S, { type: 'restoreAdded', ok: false }))
@@ -367,7 +366,15 @@ async function doRestore($: any): Promise<void> {
     // The map and probes are on disk before the note, because the note
     // points to map.json; the receipt starts UNCHECKED and the audit updates
     // it, so closing the session cannot lose the score.
-    const dir = dataDir === null ? null : await writeCycleFiles($, mine, lost.length > 0 ? 'UNCHECKED' : 'KEPT')
+    // The repair matters more than the record: a disk error must not stop it.
+    let dir: string | null = null
+    if (dataDir !== null) {
+      try {
+        dir = await writeCycleFiles($, mine, lost.length > 0 ? 'UNCHECKED' : 'KEPT')
+      } catch {
+        /* no path in the note, then */
+      }
+    }
     // Entries the map holds but no kept probe tests cannot be checked; when
     // something was lost they ride the note too, uncounted and unaudited.
     const unchecked = (mine.map?.entries ?? []).filter((e) => !(mine.kept ?? []).some((p) => p.entry === e.id))
@@ -396,6 +403,8 @@ async function doRestore($: any): Promise<void> {
     await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
   } catch {
     if (cycle !== mine) return
+    mine.restoreFailed = true
+    $.ui.log(restoreDeniedLine(score(mine.grades ?? [])))
     await run($, step(S, { type: 'restoreAdded', ok: false }))
   }
 }
