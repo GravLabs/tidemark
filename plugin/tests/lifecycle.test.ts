@@ -22,7 +22,7 @@ const answers = (wrong: string[] = []) =>
 
 const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: Verdict.Correct }] })
 
-type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; fail: () => void }
+type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; tooEarly: () => void; fail: () => void }
 
 function engine(on: any) {
   const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], instructions: [] as (string | undefined)[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
@@ -115,6 +115,7 @@ function engine(on: any) {
       prompt: e.prompt, signal: '',
       answer: (text) => resolve({ value: { isAnswered: true, text, model: 'm', usage: { ...usage(x.isSmall ? 200 : 1000), cache_read_input_tokens: 7, cache_creation_input_tokens: 5 } } }),
       none: () => resolve({ value: { isAnswered: false, reason: 'aborted', usage: usage(0) } }),
+      tooEarly: () => resolve({ value: { isAnswered: false, reason: 'nothing-to-fork' } }),
       empty: () => resolve({ value: { isAnswered: false, reason: 'empty-reply', usage: usage(0) } }),
       fail: () => reject(new Error('aborted')),
     })
@@ -1077,4 +1078,30 @@ test('an unknown word starts nothing and says what there is', async ($: any, on:
   for (const args of ['nwo', 'on please', 'usage maybe', 'nowhere']) expect(await say($, args)).toContain('not a command: ' + args)
   await tick(700)
   expect(x.forks.length).toBe(0)
+})
+
+test('/tidemark now before the first reply says why it does not start, and compacts nothing', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.tooEarly()
+  await tick(300)
+  expect(x.compactions).toBe(0)
+  expect(x.forks.length).toBe(1)
+  expect(x.logs).toEqual(['not started: this session has not answered anything yet. Send one message first.'])
+  // After a reply it works.
+  await turn($)
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+test('a typed /compact before the first reply still runs', async ($: any, on: any) => {
+  const x = await start($, on)
+  const typed = typedCompact($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0]!.tooEarly()
+  await until(() => x.forks.length === 2, 'the second try')
+  x.forks[1]!.tooEarly()
+  await typed
+  expect(x.compactions).toBe(1)
 })

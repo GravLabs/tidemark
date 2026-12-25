@@ -263,7 +263,8 @@ async function run($: any, result: Step, by: EndedBy): Promise<void> {
     } else if (action.type === ActionType.CancelPrepare) {
       $.ui.status(undefined)
       // The person who asked gets a lasting line; one who did not, a brief one.
-      if (request === Request.Running) $.ui.log('cancelled.')
+      if (by === EndedBy.TooEarly) $.ui.log('not started: this session has not answered anything yet. Send one message first.')
+      else if (request === Request.Running) $.ui.log('cancelled.')
       else $.ui.toast('cancelled.')
       // A stopped preparation is recorded too: how often, and how.
       recordPrepare($, cycle, false, by, await $.clock.now())
@@ -380,6 +381,11 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
       if (S.phase === Phase.Prepare && S.origin === Origin.Own) await tell($, { type: EventType.Stopped }, EndedBy.Esc)
       // Asking again would only be interrupted again, or ignore the person.
       throw new Interrupted()
+    }
+    if (!r.isAnswered && r.reason === 'nothing-to-fork') {
+      // After a resume or /clear, until the first reply. Compacting now would be blind.
+      if (S.phase === Phase.Prepare && S.origin === Origin.Own) await tell($, { type: EventType.Stopped }, EndedBy.TooEarly)
+      return null
     }
     if (r.isAnswered) {
       addTok(r.usage)

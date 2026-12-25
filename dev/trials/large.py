@@ -57,6 +57,8 @@ def play(engine, size, seed, arm, commit):
         return sid
     try:
         session = run.Session(engine, 'large', seed, 0, commit, resume)
+        # A resumed session has nothing to ask on the side about until it has answered once.
+        session.turn('Back again. Reply with just OK.', limit=1500)
         hidden = run.hidden(facts)
         r = session.trial('1', dict(hidden=hidden, maxFresh=int(size * 1.8) + 60_000 if engine == 'cloud' else 0, **ARMS[arm]), limit=5400)
         out.update(calls=[{k: v for k, v in c.items() if k != 'text'} for c in r.get('calls', [])], model=r.get('model'), compact=r.get('compact'), measured=r.get('measured'),
@@ -70,7 +72,9 @@ def play(engine, size, seed, arm, commit):
             quizzes['restored'] = again['hiddenRestored']
             out['calls'] += [{k: v for k, v in c.items() if k != 'text'} for c in again.get('calls', [])]
         for name, q in quizzes.items():
-            a = q['answers'] or {}
+            if q['answers'] is None:
+                raise RuntimeError(f'no answers to the questions {name}')
+            a = q['answers']
             out[name] = [verdict(f, a.get(f'p{i}', ''), f['values']) for i, f in enumerate(facts, 1)]
     except Exception as e:
         out['error'] = str(e)[:400]
