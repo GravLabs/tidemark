@@ -17,7 +17,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, isSmall: false, draft: '', failCompact: false, graders: null as null | ((text: string | null) => void)[] }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, append: 'ok' as 'ok' | 'deny' | 'fail', badDisk: false, graders: null as null | ((text: string | null) => void)[] }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -41,11 +41,18 @@ function engine(on: any) {
   on('session.id', () => val('s'))
   on('session.redact', (_: any, e: any) => val(e.text ?? e))
   on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
-  on('fs.write', (_: any, e: any) => { x.writes.push(e.path); return val(undefined) })
+  on('fs.write', (_: any, e: any) => {
+    if (x.badDisk && !e.path.endsWith('.tidemark-probe')) throw new Error('disk full')
+    x.writes.push(e.path)
+    return val(undefined)
+  })
   on('fs.read', () => { throw new Error('missing') })
   on('session.stop', () => ({ isTurnRunning: false }))
   on('session.end', () => { x.isSmall = false; return { sessionId: 's' } })
   on('session.append', async (_: any, e: any, next: any) => {
+    if (x.append === 'deny') return { deny: 'not now' }
+    if (x.append === 'fail') throw new Error('gone')
+    x.linesBeforeNote = x.logs.length
     x.notes.push(e.message.content[0].text)
     return next(e)
   })
@@ -243,4 +250,41 @@ test('fewer than four good questions before the compaction: it still compacts, a
   await tick(200)
   expect(x.forks.length).toBe(2)
   expect(x.logs).toEqual(['TIDEMARK: this compaction was not measured.'])
+})
+
+test('the result line comes after the note, and only once', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.forks[await toQuiz($, x)].answer(answers(['p3']))
+  await until(() => x.logs.length > 0, 'the result line')
+  await tick(150)
+  expect(x.linesBeforeNote).toBe(0)
+  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+})
+
+test('nothing lost: one line, no note', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.forks[await toQuiz($, x)].answer(answers())
+  await until(() => x.logs.length > 0, 'the result line')
+  await tick(150)
+  expect(x.logs).toEqual(['TIDEMARK: kept 100 of 100.'])
+  expect(x.notes.length).toBe(0)
+})
+
+test('a refused note: one line, and it never says "Put back"', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.append = 'deny'
+  x.forks[await toQuiz($, x)].answer(answers(['p3']))
+  await until(() => x.logs.length > 0, 'the result line')
+  await tick(150)
+  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. The lost items could not be put back.'])
+})
+
+test('a disk error does not stop the note', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.badDisk = true
+  x.forks[await toQuiz($, x)].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(150)
+  expect(x.notes[0].includes('Full map')).toBe(false)
+  expect(x.logs[0]).toBe('TIDEMARK: kept 75 of 100. Put back 1 item.')
 })
