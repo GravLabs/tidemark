@@ -78,10 +78,12 @@ def report(files):
 
     preps = [c["prepare"] for c in all_cycles if c["prepare"]]
     measured = [c for c in all_cycles if c["prepare"] and c["prepare"].get("ok")]
-    unmeasured = [c for c in all_cycles if c["prepare"] and not c["prepare"].get("ok")]
+    # A cycle the person stopped did not fail to measure; it never compacted.
+    stopped = [c for c in all_cycles if c["prepare"].get("whyNot") == "cancelled"]
+    unmeasured = [c for c in all_cycles if not c["prepare"].get("ok") and c not in stopped]
 
     print(f"files: {len(files)}; sessions started: {sessions['total']}; cycles: {len(all_cycles)} "
-          f"({len(measured)} measured, {len(unmeasured)} unmeasured)")
+          f"({len(measured)} measured, {len(unmeasured)} unmeasured, {len(stopped)} stopped)")
 
     print("\ncycles by how they started")
     by = Counter(p.get("startedBy", "unknown") for p in preps)
@@ -128,6 +130,11 @@ def report(files):
     for k in sorted(why):
         print(f"  {k}: {why[k]} of {len(unmeasured)}")
 
+    print("\npreparations stopped, and how")
+    how = Counter(c["prepare"].get("cancelledBy") or "unknown" for c in stopped)
+    for k in sorted(how):
+        print(f"  {k}: {how[k]} of {len(stopped)}")
+
     print("\nseconds and tokens per cycle")
     def per_cycle(event, key):
         vals = []
@@ -156,11 +163,7 @@ def report(files):
     print("\nscore against how full the context was")
     pairs = []
     for c in all_cycles:
-        fill = None
-        for o in c["events"]:
-            if o.get("event") == "wait_start" and isinstance(o.get("fill"), (int, float)):
-                fill = o["fill"]
-                break
+        fill = c["prepare"].get("fill")
         score = None
         for o in c["events"]:
             if o.get("event") == "quiz_end" and o.get("ok") and isinstance(o.get("score"), (int, float)):
@@ -169,10 +172,12 @@ def report(files):
         if fill is not None and score is not None:
             pairs.append((fill, score))
     if pairs:
+        for fill, score in sorted(pairs):
+            print(f"  {round(fill)}% full: score {score}")
         print(f"  {len(pairs)} cycles with both; mean fill {fmt(round(sum(f for f, _ in pairs) / len(pairs), 1), '%')}, "
               f"mean score {fmt(round(sum(s for _, s in pairs) / len(pairs), 1))}")
     else:
-        print("  no cycle has both a wait fill and a score yet")
+        print("  no cycle has both a fill and a score yet")
 
     print("\nsame splits by version and model")
     groups = defaultdict(list)

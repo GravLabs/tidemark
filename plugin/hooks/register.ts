@@ -17,6 +17,7 @@ import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION
 const COMPACT_INSTRUCTIONS =
   'Keep goals, decisions with reasons, rejected options, the next step, and open questions.'
 const PREPARE_BUDGET_MS = 90000
+const INTERRUPTED = 'interrupted'
 const POLL_MS = 200
 const STALE_FRACTION = 0.95
 const STALE_LIMIT = 2
@@ -45,6 +46,9 @@ type Cycle = {
   late: boolean
   folder: string
   deadlineFired: boolean
+  prepareRecorded: boolean
+  /** How full the context was when it started, in percent of the compaction point. */
+  fill: number | null
   /** How the cycle started: auto, asked or other_compaction. */
   startedBy: 'auto' | 'asked' | 'other_compaction'
   /** Why preparation failed, when it did. */
@@ -139,6 +143,7 @@ async function feedQuiet($: any): Promise<void> {
   lastQuiet = key
   // Why a running wait would end here: a full box is typing, anything else busy.
   if (S.waiting) waitEndReason = q.draftEmpty ? 'busy' : 'typing'
+  if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = q.draftEmpty ? 'busy' : 'typing'
   await run($, step(S, { type: 'quiet', idle: q.idle, draftEmpty: q.draftEmpty }))
 }
 
@@ -181,15 +186,13 @@ let usageChain: Promise<void> = Promise.resolve()
 
 function emitUsage($: any, event: string, extra: Record<string, unknown>): void {
   if (!usageOn || dataDir === null || usageSid === '') return
+  // /clear starts a new session id, so every line carries the id of the
+  // session it belongs to, and the file is named by the hashed id. Asked now,
+  // not when the write's turn comes: by then the session may have changed.
+  const at = new Date().toISOString()
+  const asked: Promise<string> = $.session.id().catch(() => usageSid)
   usageChain = usageChain.then(async () => {
-    // /clear starts a new session id, so every line carries the id of the
-    // session it belongs to, and the file is named by the hashed id.
-    let sid = usageSid
-    try {
-      sid = await $.session.id()
-    } catch {
-      /* keep the id from session start */
-    }
+    const sid = await asked
     const path = dataDir + '/usage/' + hash12(sid) + '.jsonl'
     let prior = ''
     try {
@@ -198,7 +201,7 @@ function emitUsage($: any, event: string, extra: Record<string, unknown>): void 
       /* the first line of this session */
     }
     const base = {
-      at: new Date().toISOString(),
+      at,
       session: hash12(sid),
       project: hash12(usageRoot),
       pluginVersion: PLUGIN_VERSION,
@@ -242,16 +245,7 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
       if (request === 'running') $.ui.log('TIDEMARK: cancelled.')
       else $.ui.toast('TIDEMARK: cancelled.')
       // A stopped preparation is recorded too: how often, and how.
-      emitUsage($, 'prepare_end', {
-        startedBy: cycle?.startedBy ?? 'auto',
-        ok: false,
-        whyNot: 'cancelled',
-        cancelledBy: prepareCancelBy,
-        ms: cycle ? Math.max(0, (await $.clock.now()) - cycle.startedAt) : null,
-        entries: cycle?.map?.entries.length ?? 0,
-        questions: cycle?.kept.length ?? 0,
-        dropped: cycle?.dropped.length ?? 0,
-      })
+      recordPrepare($, cycle, false, prepareCancelBy, await $.clock.now())
       prepareCancelBy = 'unknown'
       request = 'none'
       if (abort) abort.abort()
@@ -279,12 +273,35 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
   }
 }
 
+/** The one line that ends a preparation, whichever way it ends first. */
+function recordPrepare($: any, mine: Cycle | null, ok: boolean, cancelledBy: string | null, now: number): void {
+  if (mine === null || mine.prepareRecorded) return
+  mine.prepareRecorded = true
+  emitUsage($, 'prepare_end', {
+    startedBy: mine.startedBy,
+    fill: mine.fill,
+    ok,
+    whyNot: cancelledBy === null ? mine.whyNot : 'cancelled',
+    ...(cancelledBy === null ? {} : { cancelledBy }),
+    ms: mine.preparedMs ?? Math.max(0, now - mine.startedAt),
+    entries: mine.map?.entries.length ?? 0,
+    questions: mine.kept.length,
+    dropped: mine.dropped.length,
+  })
+}
+
+/** What the session owes when it ends or is cleared: one end line for whatever is open. */
+async function closeUsage($: any): Promise<void> {
+  await closeWait($, 'session_end')
+  if (S.phase === 'PREPARE') recordPrepare($, cycle, false, 'session_end', await $.clock.now())
+}
+
 // A wait that dies with the session still owes its end line.
-function closeWait($: any, why: string): void {
+async function closeWait($: any, why: string): Promise<void> {
   if (!waitOpen) return
   waitOpen = false
   emitUsage($, 'wait_end', {
-    seconds: Math.max(0, Math.round(((Date.now() - waitStartedAt) / 1000))),
+    seconds: Math.max(0, Math.round(((await $.clock.now()) - waitStartedAt) / 1000)),
     why,
   })
   waitEndReason = 'unknown'
@@ -330,6 +347,17 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
     const r = await $.model.fork({ prompt }, { signal })
     // A cancel that lands while the fork runs must not send the next fork.
     if (signal?.aborted) return null
+    if (!r.isAnswered && r.reason === 'aborted') {
+      // Interrupted, but not by us: most likely an Esc that this hook answered
+      // too late, for which the engine allows 50 ms. Stop as if we had heard
+      // it. Going on would compact against the person's wish.
+      if (S.phase === 'PREPARE' && S.origin === 'own') {
+        prepareCancelBy = 'esc'
+        await run($, step(S, { type: 'stopped' }))
+      }
+      // Asking again would only be interrupted again, or ignore the person.
+      throw new Error(INTERRUPTED)
+    }
     if (r.isAnswered) {
       addTok(r.usage)
       return { text: r.text, tokens: totalTokens(r.usage), usage: r.usage }
@@ -388,7 +416,7 @@ async function doPrepare($: any): Promise<void> {
     n: my, map: null, kept: [], dropped: [], baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
-    restoreFailed: false, late: false, folder: '', deadlineFired: false,
+    restoreFailed: false, late: false, folder: '', deadlineFired: false, prepareRecorded: false, fill: S.fill,
     startedBy: request === 'asked' || request === 'running' ? 'asked' : S.origin === 'foreign' ? 'other_compaction' : 'auto',
     whyNot: null,
     tok: { input: 0, cached: 0, cacheWrite: 0, output: 0 },
@@ -471,11 +499,12 @@ async function doPrepare($: any): Promise<void> {
     if (!cycle.measured) mine.whyNot = 'too_few_after_baseline'
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
-  } catch {
+  } catch (err) {
     // An aborted fork rejects; the deadline killer already sent prepared
     // false when it aborted, any other abort must still end the cycle.
     if (!signal.aborted || !mine.deadlineFired) {
       if (signal.aborted) mine.whyNot = 'cancelled'
+      else mine.whyNot = err instanceof Error && err.message === INTERRUPTED ? 'interrupted' : 'error'
       return finishPrepared($, my, false)
     }
   }
@@ -483,18 +512,7 @@ async function doPrepare($: any): Promise<void> {
 
 async function finishPrepared($: any, my: number, ok: boolean): Promise<void> {
   if (cycleNo !== my) return
-  const mine = cycle
-  if (mine) {
-    emitUsage($, 'prepare_end', {
-      startedBy: mine.startedBy,
-      ok,
-      whyNot: mine.whyNot,
-      ms: mine.preparedMs ?? Math.max(0, (await $.clock.now()) - mine.startedAt),
-      entries: mine.map?.entries.length ?? 0,
-      questions: mine.kept.length,
-      dropped: mine.dropped.length,
-    })
-  }
+  recordPrepare($, cycle, ok, null, await $.clock.now())
   await run($, step(S, { type: 'prepared', ok }))
 }
 
@@ -996,7 +1014,13 @@ export const register: Register = (on, options: any) => {
         }
       }
       // Status: on or off, where the files are, and a three-line summary.
-      const path = dataDir === null || usageSid === '' ? null : dataDir + '/usage/' + hash12(usageSid) + '.jsonl'
+      let sid = usageSid
+      try {
+        sid = await $.session.id()
+      } catch {
+        /* keep the id from session start */
+      }
+      const path = dataDir === null || sid === '' ? null : dataDir + '/usage/' + hash12(sid) + '.jsonl'
       let cycles = 0
       let scoreLineText = 'no measured compaction yet'
       let lastEvent = 'nothing recorded'
@@ -1119,22 +1143,21 @@ export const register: Register = (on, options: any) => {
   })
 
   on('session.stop', async ($: any, e: any, next: any) => {
-    if (S.waiting) waitEndReason = 'session_end'
-    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'session_end'
+    // The person pressed Stop: Esc during a reply, or Stop in an app.
+    if (S.waiting) waitEndReason = 'esc'
+    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'esc'
     await run($, step(S, { type: 'stopped' }))
     return next(e)
   })
 
-
   on('session.load', async ($: any, e: any, next: any) => {
+    // Before the reset, while it is still known what was open.
+    await closeUsage($)
     if (abort) abort.abort()
     abort = null
     cycleNo += 1
     waitNo += 1
     $.ui.status(undefined)
-    closeWait($, 'session_end')
-    // /clear ends a running preparation too; record it before the state resets.
-    if (S.phase === 'PREPARE' && S.origin === 'own') prepareCancelBy = 'session_end'
     S = fresh()
     cycle = null
     pendingQuiz = false
@@ -1151,12 +1174,13 @@ export const register: Register = (on, options: any) => {
   })
 
   on('session.end', async ($: any, e: any, next: any) => {
+    // Before the reset, while it is still known what was open.
+    await closeUsage($)
     if (abort) abort.abort()
     abort = null
     cycleNo += 1
     waitNo += 1
     $.ui.status(undefined)
-    closeWait($, 'session_end')
     S = fresh()
     cycle = null
     pendingQuiz = false

@@ -11,9 +11,12 @@ cfg = json.load(open(sys.argv[1])).get("userConfig", {})
 print(cfg.get("usageLog", {}).get("default"))
 EOF
 )
-if [ "$default" = "True" ] || [ "$default" = "true" ]; then
-  echo "release-check: usageLog still defaults to true in $manifest." >&2
+# Anything but an explicit false records: a missing default counts as on.
+if [ "$default" != "False" ]; then
+  echo "release-check: the usageLog default in $manifest is $default, not false." >&2
   echo "The public release must ship with usage recording off by default." >&2
   exit 1
 fi
-echo "release-check: usageLog default is $default; ok for a public release."
+# The setting alone proves nothing; the tests show that off writes no file.
+./check.sh >/dev/null || { echo "release-check: check.sh fails." >&2; exit 1; }
+echo "release-check: usage recording is off by default, and the tests pass."

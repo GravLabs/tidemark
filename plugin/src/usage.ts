@@ -70,7 +70,7 @@ const EXTRA_FIELDS: Record<string, readonly string[]> = {
   session_start: ['auto', 'compactionPoint', 'percentSet'],
   wait_start: ['fill'],
   wait_end: ['seconds', 'why'],
-  prepare_end: ['startedBy', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
+  prepare_end: ['startedBy', 'fill', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
   compact_end: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
   quiz_end: ['ok', 'score', 'correct', 'partial', 'wrong', 'missed', 'byKind', 'late', 'ms'],
   restore_end: ['ok', 'putBack', 'unchecked'],

@@ -16,17 +16,17 @@ const answers = (wrong: string[] = []) =>
 
 const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 
-type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
+type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: {} as Record<string, unknown>, sid: 's', slowUsage: false }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
   on('ui.log', (_: any, e: any) => { x.logs.push(e.text); return val(undefined) })
-  // Long waits (the 90-second limit) never end here; short ones are real but brief.
+  // Long waits (the 90-second limit) end only when a test calls x.deadline; short ones are real but brief.
   on('clock.sleep', async (_: any, e: any) => { 
-    if (e.ms > 20000) await new Promise(() => {})
+    if (e.ms > 20000) await new Promise<void>((resolve) => { x.deadline = resolve })
     await tick(Math.min(e.ms, 5))
     x.time += e.ms
     return val(undefined)
@@ -59,7 +59,8 @@ function engine(on: any) {
   on('session.id', () => val(x.sid))
   on('session.redact', (_: any, e: any) => val(e.text ?? e))
   on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
-  on('fs.write', (_: any, e: any) => {
+  on('fs.write', async (_: any, e: any) => {
+    if (x.slowDisk) await new Promise((r) => setTimeout(r, 150))
     if (x.badDisk && !e.path.endsWith('.tidemark-probe')) throw new Error('disk full')
     x.writes.push(e.path)
     if (e.path.includes('/usage/')) x.usage.set(e.path, e.text)
@@ -71,7 +72,9 @@ function engine(on: any) {
   })
   on('session.stop', () => ({ isTurnRunning: false }))
   on('turn.complete', () => ({ text: 'ok' }))
-  on('session.end', () => { x.isSmall = false; return { sessionId: 's' } })
+  // The kit lets a test refuse a switch, not complete one. Our hook acts before that.
+  on('session.load', (_: any, e: any) => { x.sid = e.id; return { skip: 'only a test' } })
+  on('session.end', () => { x.isSmall = false; x.sid = x.nextSid ?? x.sid; return { sessionId: 's' } })
   on('session.append', async (_: any, e: any, next: any) => {
     if (x.append === 'deny') return { deny: 'not now' }
     if (x.append === 'fail') throw new Error('gone')
@@ -89,8 +92,9 @@ function engine(on: any) {
     const usage = (n: number) => ({ input_tokens: n, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
     x.forks.push({
       prompt: e.prompt, signal: '',
-      answer: (text) => resolve({ value: { isAnswered: true, text, model: 'm', usage: usage(x.isSmall ? 200 : 1000) } }),
+      answer: (text) => resolve({ value: { isAnswered: true, text, model: 'm', usage: { ...usage(x.isSmall ? 200 : 1000), cache_read_input_tokens: 7, cache_creation_input_tokens: 5 } } }),
       none: () => resolve({ value: { isAnswered: false, reason: 'aborted', usage: usage(0) } }),
+      empty: () => resolve({ value: { isAnswered: false, reason: 'empty-reply', usage: usage(0) } }),
       fail: () => reject(new Error('aborted')),
     })
   }))
@@ -529,7 +533,8 @@ test('a full cycle writes usage lines, and the marker word of the texts is not a
     expect(events).toContain(want)
   }
   const tokLine = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'tokens')
-  expect(typeof tokLine?.cacheWrite).toBe('number')
+  // Four requests of ours, each with 7 tokens read from the cache and 5 written.
+  expect([tokLine?.cached, tokLine?.cacheWrite]).toEqual([28, 20])
   const quizLine = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'quiz_end')
   expect(quizLine.ok).toBe(true)
   expect(quizLine.score).toBe(75)
@@ -724,7 +729,7 @@ test('a preparation the person stops is recorded, once, with how', async ($: any
   expect(preps.length).toBe(1)
   expect(preps[0].ok).toBe(false)
   expect(preps[0].whyNot).toBe('cancelled')
-  expect(preps[0].cancelledBy).toBe('session_end')
+  expect(preps[0].cancelledBy).toBe('esc')
   expect(typeof preps[0].ms).toBe('number')
 })
 
@@ -773,7 +778,7 @@ test('a failed preparation records its real time', async ($: any, on: any) => {
   await until(() => x.forks.length === 1, 'the map request')
   // Every retry fork answers nothing; the line must still land.
   for (let i = 0; i < 12; i++) {
-    for (const f of x.forks) f.none()
+    for (const f of x.forks) f.empty()
     if ((x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').includes('prepare_end')) break
     await tick(100)
   }
@@ -781,5 +786,92 @@ test('a failed preparation records its real time', async ($: any, on: any) => {
   const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
   const prep = text.split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).find((o) => o?.event === 'prepare_end')
   expect(prep.ok).toBe(false)
+  expect(prep.whyNot).toBe('no_reply')
   expect(typeof prep.ms).toBe('number')
+  expect(x.compactions).toBe(1)
+})
+
+/** Every usage line of the session, once the writes have settled. */
+async function usageLines(x: ReturnType<typeof engine>): Promise<any[]> {
+  await tick(200)
+  return [...x.usage.values()].flatMap((text) => text.split('\n').filter(Boolean).map((l) => JSON.parse(l)))
+}
+
+const STOPS: [string, string, ($: any, x: ReturnType<typeof engine>) => Promise<void>][] = [
+  ['Esc', 'esc', async ($) => void (await $.session.stop({ isTurnRunning: false }))],
+  ['an interruption the plugin did not hear about', 'esc', async (_$, x) => x.forks[0].none()],
+  ['typing', 'typing', async (_$, x) => { x.draft = 'words'; await until(() => x.logs.some((l) => l.includes('cancelled')), 'the cancel') }],
+  ['/clear', 'session_end', async ($) => void (await $.session.end({ reason: 'clear' }))],
+]
+for (const [name, by, stop] of STOPS) {
+  test('a preparation stopped by ' + name + ' never compacts, and is recorded once as ' + by, async ($: any, on: any) => {
+    const x = await start($, on)
+    await now($)
+    await until(() => x.forks.length === 1, 'the map request')
+    await stop($, x)
+    x.forks[0].answer(MAP)
+    await tick(300)
+    expect(x.compactions).toBe(0)
+    expect(x.forks.length).toBe(1)
+    const ends = (await usageLines(x)).filter((l) => l.event === 'prepare_end')
+    expect(ends.map((l) => [l.ok, l.whyNot, l.cancelledBy])).toEqual([[false, 'cancelled', by]])
+  })
+}
+
+test('a preparation interrupted for a typed /compact still lets that compaction run', async ($: any, on: any) => {
+  const x = await start($, on)
+  const typed = typedCompact($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].none()
+  await typed
+  expect(x.compactions).toBe(1)
+  const ends = (await usageLines(x)).filter((l) => l.event === 'prepare_end')
+  expect(ends.map((l) => [l.startedBy, l.ok, l.whyNot])).toEqual([['other_compaction', false, 'interrupted']])
+  expect(x.forks.length).toBe(1)
+})
+
+test('a wait ended by /clear is filed under the session it belongs to, also on a slow disk', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.slowDisk = true
+  x.nextSid = 't2'
+  x.tokens = 4250
+  await turn($)
+  await until(() => notice(x).includes('compacting in'), 'the countdown')
+  await $.session.end({ reason: 'clear' })
+  await tick(700)
+  expect(x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').toContain('wait_end')
+  expect(x.usage.has('/data/usage/' + hash12('t2') + '.jsonl')).toBe(false)
+})
+
+test('a preparation that runs out of time is recorded once, and still compacts', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.deadline()
+  await until(() => x.compactions === 1, 'the compaction')
+  x.forks[0].none()
+  const ends = (await usageLines(x)).filter((l) => l.event === 'prepare_end')
+  expect(ends.map((l) => [l.ok, l.whyNot])).toEqual([[false, 'timeout']])
+  expect(x.compactions).toBe(1)
+})
+
+test('a preparation records how full the context was', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.tokens = 4250
+  await turn($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.stop({ isTurnRunning: false })
+  expect((await usageLines(x)).find((l) => l.event === 'prepare_end').fill).toBe(85)
+})
+
+test('switching to another conversation during a preparation records it under the old one', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.load({ id: 't2' })
+  x.forks[0].answer(MAP)
+  await tick(300)
+  expect(x.compactions).toBe(0)
+  const ends = (x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.event === 'prepare_end')
+  expect(ends.map((l) => l.cancelledBy)).toEqual(['session_end'])
 })
