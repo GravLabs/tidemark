@@ -26,7 +26,7 @@ Of the five handoff plugins we studied, one checks its notes before compacting. 
    question, and `src/findings.ts` looks each one up in the new summary: its numbers and file names, and most of its words,
    have to be on one line. What is not there goes into the note, marked as not checked. No model judges this, and it does not
    change the score. A finding counts only if it has a number or file name and all of them occur in the conversation. That stops
-   invented ones, not a hostile sentence that really was on a page.
+   most invented ones. It proves none true, and does not stop a hostile sentence that really was on a page.
 5. **The person can add to the compaction instructions, not replace them.** A wish behind `/tidemark now` counts once, the
    setting "Also keep" every time. Replacing ours could make every summary worse without anyone noticing. The map holds only
    short items, so large things, such as exact SQL, can only survive in the summary.
@@ -149,7 +149,7 @@ what matters.
 
 **Restore:** the note contains the map entries behind probes that were missed, wrong or partial, with corrections for
 wrong ones, plus one line with the path to the full map. It is added without starting a turn. An entry nobody was asked about is
-added only if its question was thrown out for a harmless reason, such as the limit of 12. Every text is redacted before it is
+added only if its question has an exact answer that was said, and was thrown out for a harmless reason, such as the limit of 12. Every text is redacted before it is
 shortened, since half a key is not recognized.
 
 **Receipt:** `RESTORED` only if every lost probe is answered correctly at the audit. Otherwise `PARTIAL`, naming what is

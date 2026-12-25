@@ -6,6 +6,8 @@ import { plain } from './restore'
 
 /** Most findings a map keeps. */
 export const FINDINGS_MAX = 40
+/** Most lines of one reply that we look at. An honest reply has no more than the maximum. */
+const READ_MAX = 200
 /** Longest finding. */
 const LENGTH_MAX = 240
 /** Share of a finding's words that one line of the summary must have. */
@@ -25,16 +27,22 @@ export function findingsPrompt(): string {
 export function parseFindings(text: string): string[] {
   const json = extractJson(text)
   const value: unknown = json === null ? null : JSON.parse(json)?.findings
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').slice(0, READ_MAX) : []
 }
 
-/** Redacted findings as plain lines, each once, as many as we keep, and only those the conversation bears out. */
+/**
+ * Redacted findings as plain lines, each once, as many as we keep. Only those
+ * whose numbers and file names all occur in the conversation. A single digit
+ * occurs in every conversation, so it alone is not enough. This keeps out most
+ * invented findings; it does not prove one true.
+ */
 export function usableFindings(texts: string[], conversation: string): string[] {
-  const said = conversation.toLowerCase()
+  // The conversation is JSON: an escaped line break or color code would touch the word behind it.
+  const said = conversation.replace(/\\(?:[\\nrt]|u[0-9a-f]{4}(?:\[[\d;]*m)?)/gi, ' ').toLowerCase()
   const lines = new Set(texts.map((t) => plain(t, LENGTH_MAX)))
   return [...lines].filter((line) => {
     const facts = [...words(line)].filter(isFact).map(bareNumber)
-    return facts.length > 0 && facts.every((f) => said.includes(f))
+    return facts.some((f) => f.length > 1) && facts.every((f) => occurs(f, said))
   }).slice(0, FINDINGS_MAX)
 }
 
@@ -53,6 +61,15 @@ function isFact(word: string): boolean {
 /** A number without its unit, since "30s" may have been said as "30 seconds". */
 function bareNumber(word: string): string {
   return /\.\p{L}/u.test(word) ? word : (word.match(/^[\p{N}.]*\p{N}/u)?.[0] ?? word)
+}
+
+/** Whether a number or name stands in a text by itself, not inside a longer one. A unit may follow a number. */
+function occurs(fact: string, text: string): boolean {
+  const after = /\.\p{L}/u.test(fact) ? /[\p{L}\p{N}]/u : /\p{N}/u
+  for (let at = text.indexOf(fact); at >= 0; at = text.indexOf(fact, at + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(text.charAt(at - 1)) && !after.test(text.charAt(at + fact.length))) return true
+  }
+  return false
 }
 
 /** The findings that no line of the summary still tells. Every number and file name of a finding has to be there. */
