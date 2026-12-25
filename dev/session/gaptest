@@ -131,12 +131,14 @@ sleep 1
 $S say "/clear" || fail "clear G6"
 sleep 2
 # Wait for the machine to settle after the clear before the next command.
+seen_watch=no
 for _ in $(seq 1 10); do
   $S say "/tidemark" >/dev/null || true
   sleep 1
   M=$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['state'])" 2>/dev/null)
-  [ -n "$M" ] && grep -q "TIDEMARK: WATCH" "$M/debug.log" && break
+  [ -n "$M" ] && grep -q "TIDEMARK: WATCH" "$M/debug.log" && seen_watch=yes && break
 done
+[ "$seen_watch" = yes ] || fail "the machine never returned to WATCH after /clear"
 $S say "PROMPT-THREE after clear" || fail "prompt three G6"
 $S wait-log "PROMPT-THREE" || fail "prompt three G6 never reached the API"
 sleep 1
@@ -166,6 +168,27 @@ $S wait-kind summarize || fail "no second compaction G7"
 python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G7 || fail "G7 checks"
 echo "gaptest G7: PASS"
 $S stop || fail "stop after G7"
+
+# ---- G8: a quiz fork that lands after a foreign compaction does nothing ----
+start || fail "start G8"
+$S set-replies "$(cat "$HERE/replies-g8.json")" || fail "replies G8"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one G8"
+$S wait-log "PROMPT-ONE" || fail "prompt one G8 never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two G8"
+$S wait-log "PROMPT-TWO" || fail "prompt two G8 never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now G8"
+$S wait-log "Answer each probe" || fail "no quiz fork G8"
+sleep 1
+$S say "/compact" || fail "foreign compact G8"
+sleep 2
+$S say "PROMPT-THREE audit turn" || fail "prompt three G8"
+$S wait-log "PROMPT-THREE" || fail "prompt three G8 never reached the API"
+sleep 8
+python3 "$HERE/check-gaps.py" "$TIDEMARK_MANIFEST" G8 || fail "G8 checks"
+echo "gaptest G8: PASS"
+$S stop || fail "stop after G8"
 
 echo "gaptest: PASS"
 exit 0

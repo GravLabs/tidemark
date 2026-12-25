@@ -91,6 +91,7 @@ $S wait-kind summarize || fail "no compaction after /tidemark now run C"
 sleep 1
 $S say "PROMPT-THREE audit turn" || fail "prompt three run C"
 $S wait-log "PROMPT-THREE" || fail "prompt three run C never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the restore note never reached the API run C"
 python3 "$HERE/check-partial.py" "$TIDEMARK_MANIFEST" || fail "run C checks"
 echo "lifecycletest run C: PASS"
 $S stop || fail "stop after run C"
@@ -101,7 +102,12 @@ $S stop || fail "stop after run C"
 printf '{"root": "/tmp/tidemark-session-gone", "state": "/tmp/tidemark-session-gone/state", "tmux": null, "api_pid": 999999}' > /tmp/tidemark-session-run.json
 start || fail "start run D"
 $S set-replies "$REPLIES" || fail "replies run D"
-$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run D"
+# Run D starts over a leftover run file: give the first prompt room to arrive.
+for _ in 1 2 3; do
+  $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run D"
+  $S wait-log "PROMPT-ONE" && break
+  sleep 1
+done
 $S wait-log "PROMPT-ONE" || fail "prompt one run D never reached the API"
 sleep 1
 $S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run D"
@@ -117,6 +123,98 @@ done
 python3 "$HERE/check-unchecked.py" "$TIDEMARK_MANIFEST" || fail "run D checks"
 $S stop || fail "stop after run D"
 echo "lifecycletest run D: PASS"
+
+# ---- run E: a compaction that loses nothing shows exactly one result line ----
+start || fail "start run E"
+$S set-replies "$(cat "$HERE/replies-result.json")" || fail "replies run E"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run E"
+$S wait-log "PROMPT-ONE" || fail "prompt one run E never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run E"
+$S wait-log "PROMPT-TWO" || fail "prompt two run E never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run E"
+$S wait-kind summarize || fail "no compaction after /tidemark now run E"
+sleep 1
+# The command shows the score as soon as the quiz is graded, before the audit.
+$S say "/tidemark" || fail "tidemark alone run E"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run E"
+$S wait-log "PROMPT-THREE" || fail "prompt three run E never reached the API"
+python3 "$HERE/check-result.py" "$TIDEMARK_MANIFEST" || fail "run E checks"
+echo "lifecycletest run E: PASS"
+$S stop || fail "stop after run E"
+
+# ---- run F: a typed /compact then a tool turn gives late true ----
+start || fail "start run F"
+$S set-replies "$REPLIES" || fail "replies run F"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run F"
+$S wait-log "PROMPT-ONE" || fail "prompt one run F never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run F"
+$S wait-log "PROMPT-TWO" || fail "prompt two run F never reached the API"
+sleep 1
+$S say "/compact" || fail "typed /compact run F"
+$S wait-kind summarize || fail "no compaction after typed /compact run F"
+sleep 1
+$S say "TOOL:Read /etc/hostname please" || fail "tool turn run F"
+sleep 2
+$S say "/tidemark" || fail "tidemark alone run F"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run F"
+$S wait-log "PROMPT-THREE" || fail "prompt three run F never reached the API"
+sleep 1
+$S say "PROMPT-FOUR audit turn" || fail "prompt four run F"
+$S wait-log "PROMPT-FOUR" || fail "prompt four run F never reached the API"
+sleep 1
+python3 "$HERE/check-late.py" "$TIDEMARK_MANIFEST" true "last score 75" || fail "run F checks"
+echo "lifecycletest run F: PASS"
+$S stop || fail "stop after run F"
+
+# ---- run G: the same without a tool gives late false ----
+start || fail "start run G"
+$S set-replies "$REPLIES" || fail "replies run G"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run G"
+$S wait-log "PROMPT-ONE" || fail "prompt one run G never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run G"
+$S wait-log "PROMPT-TWO" || fail "prompt two run G never reached the API"
+sleep 1
+$S say "/compact" || fail "typed /compact run G"
+$S wait-kind summarize || fail "no compaction after typed /compact run G"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run G"
+$S wait-log "PROMPT-THREE" || fail "prompt three run G never reached the API"
+sleep 1
+$S say "PROMPT-FOUR audit turn" || fail "prompt four run G"
+$S wait-log "PROMPT-FOUR" || fail "prompt four run G never reached the API"
+sleep 1
+python3 "$HERE/check-late.py" "$TIDEMARK_MANIFEST" false || fail "run G checks"
+echo "lifecycletest run G: PASS"
+$S stop || fail "stop after run G"
+
+# ---- run H: no plugin data folder ----
+start --no-data || fail "start run H"
+# Block the plugin data folder so the plugin sees no data folder.
+R=$(dirname "$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['state'])")")
+D=$(find "$R/cfg/plugins/data" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | head -1)
+[ -n "$D" ] && rm -rf "$D" && touch "$D"
+$S set-replies "$REPLIES" || fail "replies run H"
+$S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the format is CSV-FORMAT" || fail "prompt one run H"
+$S wait-log "PROMPT-ONE" || fail "prompt one run H never reached the API"
+sleep 1
+$S say "PROMPT-TWO the ticket is TM-417 and the open item is OPEN-ITEM" || fail "prompt two run H"
+$S wait-log "PROMPT-TWO" || fail "prompt two run H never reached the API"
+sleep 1
+$S say "/tidemark now" || fail "tidemark now run H"
+$S wait-kind summarize || fail "no compaction after /tidemark now run H"
+sleep 1
+$S say "PROMPT-THREE audit turn" || fail "prompt three run H"
+$S wait-log "PROMPT-THREE" || fail "prompt three run H never reached the API"
+$S wait-log "TIDEMARK restore" || fail "the restore note never reached the API run H"
+python3 "$HERE/check-nodata.py" "$TIDEMARK_MANIFEST" || fail "run H checks"
+echo "lifecycletest run H: PASS"
+$S stop || fail "stop after run H"
 
 echo "lifecycletest: PASS"
 exit 0

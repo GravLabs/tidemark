@@ -50,6 +50,31 @@ def pick_fork(value, key):
     return value
 
 
+import re
+
+
+def asked_ids(text):
+    # The probe ids a request asked about, in prompt order.
+    return re.findall(r'^- (p\d+):', text, re.M)
+
+
+def asked_grade_ids(text):
+    # The item ids a grader request asked about.
+    return re.findall(r'"id"\s*:\s*"(p\d+)"', text)
+
+
+def filter_ids(reply, ids, key):
+    # Keep only the entries whose id was asked; drop the rest.
+    try:
+        data = json.loads(reply)
+    except ValueError:
+        return reply
+    items = data.get(key)
+    if not isinstance(items, list):
+        return reply
+    data[key] = [it for it in items if it.get('id') in ids]
+    return json.dumps(data)
+
 def read_control(name):
     try:
         with open(os.path.join(STATE, name)) as f:
@@ -156,7 +181,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The stale check compares forks with forks, so the baseline and
             # the post-compaction quiz need different reported sizes; a second
             # compaction shrinks the conversation again.
-            phase = 'After' if 'SUMMARYMARK' in all_text else 'Before'
+            # The baseline quiz runs before this cycle's compaction, so it is
+            # "Before" whenever no summarize has happened after the last map
+            # fork; a later compaction makes every quiz fork "After".
+            last_map = max((r['i'] for r in past_records if r.get('sub') == 'map'), default=0)
+            phase = 'After' if any(r['kind'] == 'summarize' and r['i'] > last_map for r in past_records) else 'Before'
             compactions = sum(1 for r in past_records if r['kind'] == 'summarize')
             if phase == 'After' and compactions >= 2:
                 fork_tokens = all_replies.get('tokensAfter2', all_replies.get('tokensAfter'))
@@ -164,14 +193,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 fork_tokens = all_replies.get('tokens' + phase)
         if kind == 'grader':
             text = pick_fork(all_replies.get('grader', '{"grades": []}'), 'grader')
+            text = filter_ids(text, asked_grade_ids(joined), 'grades')
         elif kind == 'fork':
             delay = all_replies.get('delayMs')
             if delay:
                 time.sleep(float(delay) / 1000.0)
             if 'restore map' in joined:
                 text = pick_fork(all_replies.get('map', all_replies['fork']), 'map')
+            elif 'Audit the restore note' in joined:
+                text = pick_fork(all_replies.get('audit', all_replies['fork']), 'audit')
             elif 'not known' in joined:
-                phase = 'After' if 'SUMMARYMARK' in all_text else 'Before'
+                last_map = max((r['i'] for r in past_records if r.get('sub') == 'map'), default=0)
+                phase = 'After' if any(r['kind'] == 'summarize' and r['i'] > last_map for r in past_records) else 'Before'
                 text = pick_fork(all_replies.get('quiz' + phase, all_replies['fork']), 'quiz-' + phase.lower())
             else:
                 text = all_replies['fork']
@@ -189,6 +222,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'stream': bool(data.get('stream')),
             'user_texts': texts,
             'summary_present': 'SUMMARYMARK' in all_text,
+            'sub': 'map' if kind == 'fork' and 'restore map' in joined else None,
             'reply': text[:400],
         }
         past_records.append(record)
@@ -216,9 +250,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'stop_sequence': None,
             'usage': usage,
         }
+        tool_block = None
+        # Only the request whose last user message is the TOOL prompt fires a
+        # tool call; the tool_result follow-up in the same turn must not.
+        last_user = next((m for m in reversed(messages) if m.get('role') == 'user'), None)
+        has_tool_result = last_user is not None and isinstance(last_user.get('content'), list) and any(
+            isinstance(part, dict) and part.get('type') == 'tool_result' for part in last_user['content'])
+        prompt = texts[-1] if texts and texts[-1].startswith('TOOL:') and not has_tool_result else None
+        if prompt is not None:
+            rest = prompt[len('TOOL:'):].strip()
+            parts = rest.split()
+            path = parts[1] if len(parts) > 1 else '/etc/hostname'
+            label = ' '.join(parts[2:])
+            tool_block = {'type': 'tool_use', 'id': 'toolu_%d' % record['i'], 'name': 'Read',
+                          'input': {'file_path': path or '/etc/hostname'}}
+            message['stop_reason'] = 'tool_use'
+            text = label or ''
+        elif text.startswith('TOOL:'):
+            rest = text[len('TOOL:'):].strip()
+            parts = rest.split()
+            path = parts[1] if len(parts) > 1 else '/etc/hostname'
+            label = ' '.join(parts[2:])
+            tool_block = {'type': 'tool_use', 'id': 'toolu_%d' % record['i'], 'name': 'Read',
+                          'input': {'file_path': path or '/etc/hostname'}}
+            message['stop_reason'] = 'tool_use'
+            text = label or ''
         if not data.get('stream'):
-            message['content'] = [{'type': 'text', 'text': text}]
-            message['stop_reason'] = 'end_turn'
+            message['content'] = ([tool_block] if tool_block else []) + [{'type': 'text', 'text': text}]
+            if message['stop_reason'] is None:
+                message['stop_reason'] = 'end_turn'
             return self.send_json(200, message)
 
         self.send_response(200)
@@ -226,11 +286,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         events = [
             ('message_start', {'message': message}),
-            ('content_block_start', {'index': 0, 'content_block': {'type': 'text', 'text': ''}}),
-            ('content_block_delta', {'index': 0, 'delta': {'type': 'text_delta', 'text': text}}),
-            ('content_block_stop', {'index': 0}),
+        ]
+        if tool_block:
+            events += [
+                ('content_block_start', {'index': 0, 'content_block': tool_block}),
+                ('content_block_stop', {'index': 0}),
+            ]
+        events += [
+            ('content_block_start', {'index': 1 if tool_block else 0, 'content_block': {'type': 'text', 'text': ''}}),
+            ('content_block_delta', {'index': 1 if tool_block else 0, 'delta': {'type': 'text_delta', 'text': text}}),
+            ('content_block_stop', {'index': 1 if tool_block else 0}),
             ('message_delta', {
-                'delta': {'stop_reason': 'end_turn', 'stop_sequence': None},
+                'delta': {'stop_reason': message['stop_reason'] or 'end_turn', 'stop_sequence': None},
                 'usage': {'output_tokens': 5, 'input_tokens': reported,
                           'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0},
             }),
