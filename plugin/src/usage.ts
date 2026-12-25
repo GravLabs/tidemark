@@ -6,6 +6,8 @@ import type { Grade, Kind, Probe } from './types'
 
 /** Format version of the usage lines. */
 export const USAGE_VERSION = 1
+/** The plugin version, kept beside the lines so a test can compare it. */
+export const PLUGIN_VERSION = '0.0.1'
 /** Usage files older than this are dropped at session start. */
 export const USAGE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000
 
@@ -68,12 +70,12 @@ const EXTRA_FIELDS: Record<string, readonly string[]> = {
   session_start: ['auto', 'compactionPoint', 'percentSet'],
   wait_start: ['fill'],
   wait_end: ['seconds', 'why'],
-  prepare_end: ['startedBy', 'ok', 'whyNot', 'ms', 'entries', 'questions', 'dropped'],
+  prepare_end: ['startedBy', 'ok', 'whyNot', 'cancelledBy', 'ms', 'entries', 'questions', 'dropped'],
   compact_end: ['startedBy', 'ok', 'tokensBefore', 'tokensAfter', 'ms'],
   quiz_end: ['ok', 'score', 'correct', 'partial', 'wrong', 'missed', 'byKind', 'late', 'ms'],
   restore_end: ['ok', 'putBack', 'unchecked'],
   audit_end: ['passed', 'stillMissing'],
-  tokens: ['input', 'cached', 'output'],
+  tokens: ['input', 'cached', 'cacheWrite', 'output'],
 }
 
 export type UsageBase = {
@@ -112,6 +114,15 @@ export function kindCounts(grades: Grade[], probes: Probe[]): Record<string, Rec
     if (probe && out[probe.kind]) out[probe.kind][g.verdict] += 1
   }
   return out
+}
+
+/**
+ * Whether usage recording is on: a saved choice wins; without one the plugin
+ * setting decides, and the setting defaults to on.
+ */
+export function usageEnabled(setting: boolean | undefined, saved: boolean | null | undefined): boolean {
+  if (typeof saved === 'boolean') return saved
+  return setting !== false
 }
 
 /** The usage file names older than the age limit, given their modification times. */

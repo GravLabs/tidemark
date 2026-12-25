@@ -148,7 +148,7 @@ def report(files):
                 tok.append(o)
                 break
     if tok:
-        for key in ("input", "cached", "output"):
+        for key in ("input", "cached", "cacheWrite", "output"):
             vals = [t[key] for t in tok if isinstance(t.get(key), (int, float))]
             if vals:
                 print(f"  tokens {key}: median {fmt(median(vals))} over {len(vals)} cycles")

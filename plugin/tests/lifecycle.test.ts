@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { hash12 } from '../src/usage'
+
 // The whole /tidemark now path against a scripted engine. Every model reply
 // can be held and released at a chosen moment, so timing bugs show without
 // sleeping and hoping.
@@ -17,7 +19,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '' }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: {} as Record<string, unknown>, sid: 's' }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -37,6 +39,8 @@ function engine(on: any) {
   on('store.get', (_: any, e: any) => val(x.saved.get(e.key)))
   on('store.set', (_: any, e: any) => { x.saved.set(e.key, e.value); return val(undefined) })
   on('session.info', () => val({ state: { status: 'idle' } }))
+  on('prompt.submit', () => val(undefined))
+  on('config.list', () => val(x.config))
   on('prompt.read', () => val({ text: x.draft, cursor: 0 }))
   on('session.usage', () => val(x.noUsage ? { context: { tokens: null, breakdown: { autoCompactThreshold: null } } } : { context: { tokens: x.tokens, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
   on('session.messages', () => val([{ role: 'user', content: (x.marker ? x.marker + ' ' : '') + PROBES.map((p) => p.expected).join(' ') }]))
@@ -49,7 +53,7 @@ function engine(on: any) {
   })
   on('session.version', () => val({ version: '0' }))
   on('session.root', () => val('/p'))
-  on('session.id', () => val('s'))
+  on('session.id', () => val(x.sid))
   on('session.redact', (_: any, e: any) => val(e.text ?? e))
   on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
   on('fs.write', (_: any, e: any) => {
@@ -515,7 +519,7 @@ test('a full cycle writes usage lines, and the marker word of the texts is not a
   x.forks[audit].answer(only('p3', 'value-3'))
   await until(() => x.notes.length === 1, 'the audit settles')
   await tick(150)
-  const text = x.usage.get('/data/usage/s.jsonl') ?? ''
+  const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
   expect(text).not.toContain('ZZMARKER')
   const events = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l).event)
   for (const want of ['session_start', 'prepare_end', 'compact_end', 'quiz_end', 'restore_end', 'audit_end', 'tokens']) {
@@ -535,7 +539,7 @@ test('/tidemark usage shows the file and the summary, and off is kept', async ($
   await tick(150)
   const status = await $.command.run({ command: 'tidemark', args: 'usage' })
   expect(status.text).toContain('usage logging on')
-  expect(status.text).toContain('/data/usage/s.jsonl')
+  expect(status.text).toContain('/data/usage/' + hash12('s') + '.jsonl')
   expect(status.text).toContain('1 cycle recorded this session')
   expect(status.text).toContain('last score 75 of 100')
   const off = await $.command.run({ command: 'tidemark', args: 'usage off' })
@@ -553,7 +557,7 @@ test('a wait stopped by typing ends with why typing', async ($: any, on: any) =>
   x.draft = 'my own words'
   await until(() => notice(x) === '', 'the notice to go')
   await tick(150)
-  const text = x.usage.get('/data/usage/s.jsonl') ?? ''
+  const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
   const lines = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
   expect(lines.some((o) => o.event === 'wait_start')).toBe(true)
   const end = lines.find((o) => o.event === 'wait_end')
@@ -640,4 +644,111 @@ test('a percentage setting moves the start', async ($: any, on: any) => {
   x.tokens = 3000
   await turn($)
   await until(() => notice(x).includes('(context 83%)'), 'the notice')
+})
+
+test('usageLog off writes nothing even with no saved choice', async ($: any, on: any) => {
+  const x = engine(on)
+  x.config.usageLog = false
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const quiz = await toQuiz($, x)
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(150)
+  expect(x.usage.size).toBe(0)
+})
+
+test('usageLog off with a saved on writes', async ($: any, on: any) => {
+  const x = engine(on)
+  x.config.usageLog = false
+  x.saved.set('usage', true)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const quiz = await toQuiz($, x)
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(150)
+  expect(x.usage.size).toBe(1)
+})
+
+test('usageLog on with a saved off writes nothing', async ($: any, on: any) => {
+  const x = engine(on)
+  x.saved.set('usage', false)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const quiz = await toQuiz($, x)
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await tick(150)
+  expect(x.usage.size).toBe(0)
+})
+
+const waitReasons: [string, (x: ReturnType<typeof engine>, $: any) => Promise<void>][] = [
+  ['ran', async (x: ReturnType<typeof engine>) => { await until(() => x.forks.length >= 1, 'the map request') }],
+  ['typing', async (x) => { x.draft = 'my own words' }],
+  ['off', async (_x, $) => { await $.command.run({ command: 'tidemark', args: 'off' }) }],
+  ['asked', async (_x, $) => { await $.command.run({ command: 'tidemark', args: 'now' }) }],
+  ['other_compaction', async (_x, $) => { void typedCompact($) }],
+  ['session_end', async (_x, $) => { await $.session.end({ reason: 'clear' }) }],
+]
+
+for (const [why, trigger] of waitReasons) {
+  test('each wait ends exactly once, with why ' + why, async ($: any, on: any) => {
+    const x = await start($, on)
+    x.tokens = 4250
+    await turn($)
+    await until(() => notice(x).includes('compacting in'), 'the countdown')
+    await trigger(x, $)
+    await tick(400)
+    const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
+    const lines = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
+    const starts = lines.filter((o) => o.event === 'wait_start')
+    const ends = lines.filter((o) => o.event === 'wait_end')
+    expect(starts.length).toBe(1)
+    expect(ends.length).toBe(1)
+    expect(ends[0].why).toBe(why)
+  })
+}
+
+test('a preparation the person stops is recorded, once, with how', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.stop({ isTurnRunning: false })
+  await tick(200)
+  const text = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
+  const lines = text.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
+  const preps = lines.filter((o) => o.event === 'prepare_end')
+  expect(preps.length).toBe(1)
+  expect(preps[0].ok).toBe(false)
+  expect(preps[0].whyNot).toBe('cancelled')
+  expect(preps[0].cancelledBy).toBe('session_end')
+  expect(typeof preps[0].ms).toBe('number')
+})
+
+
+test('every line carries the session id of the session it belongs to', async ($: any, on: any) => {
+  const x = await start($, on)
+  // A manual cycle: the map fork answers under the first session id, everything
+  // after the switch under the second, as /clear would.
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.sid = 't2'
+  x.forks[1].answer(answers())
+  await until(() => x.forks.length === 3, 'the quiz')
+  x.forks[2].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  await turn($)
+  await until(() => x.forks.length === 4, 'the audit')
+  x.forks[3].answer(only('p3', 'value-3'))
+  await until(() => (x.usage.get('/data/usage/' + hash12('t2') + '.jsonl') ?? '').includes('tokens'), 'the last line')
+  const old = x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? ''
+  const text = x.usage.get('/data/usage/' + hash12('t2') + '.jsonl') ?? ''
+  expect(old).toContain('session_start')
+  expect(old).not.toContain('prepare_end')
+  for (const l of text.split('\n').filter((l) => l.trim() !== '')) {
+    expect(JSON.parse(l).session).toBe(hash12('t2'))
+  }
+  expect(text).toContain('prepare_end')
+  expect(text).toContain('quiz_end')
+  expect(text).toContain('tokens')
 })

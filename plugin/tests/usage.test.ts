@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { usageLine, hash12, kindCounts, staleFiles, USAGE_VERSION, USAGE_MAX_AGE_MS } from '../src/usage'
+import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION, USAGE_VERSION, USAGE_MAX_AGE_MS } from '../src/usage'
 import type { Grade, Probe } from '../src/types'
 
 const BASE = {
@@ -80,4 +80,19 @@ test('staleFiles drops only files older than the age limit', () => {
   const mtimes: Record<string, number> = { 'old.jsonl': now - USAGE_MAX_AGE_MS - 1, 'new.jsonl': now - 10 }
   const stale = staleFiles(['old.jsonl', 'new.jsonl', 'unknown.jsonl'], (n) => mtimes[n] ?? null, now)
   expect(stale).toEqual(['old.jsonl'])
+})
+test('usageEnabled: a saved choice wins, without one the setting decides', () => {
+  expect(usageEnabled(true, undefined)).toBe(true)
+  expect(usageEnabled(true, null)).toBe(true)
+  expect(usageEnabled(false, undefined)).toBe(false)
+  expect(usageEnabled(true, false)).toBe(false)
+  expect(usageEnabled(false, true)).toBe(true)
+  expect(usageEnabled(undefined, undefined)).toBe(true)
+})
+
+
+test('the tokens event carries cacheWrite beside cached', () => {
+  const line = JSON.parse(usageLine(BASE, 'tokens', { input: 1, cached: 2, cacheWrite: 3, output: 4 }))
+  expect(line.cached).toBe(2)
+  expect(line.cacheWrite).toBe(3)
 })

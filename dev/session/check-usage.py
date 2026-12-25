@@ -43,6 +43,27 @@ else:
     text = open(usage).read()
     if 'ZZMARKER' in text:
         problems.append('the usage file holds the marker word')
+    # Every file in both parts' usage folders: /clear starts a new session
+    # and a new file, and part 2 is a second session entirely.
+    all_lines = []
+    dirs = [os.path.dirname(usage)]
+    if len(sys.argv) > 3:
+        dirs.append(os.path.join(sys.argv[3], 'cfg', 'plugins', 'data', 'tidemark-inline', 'usage'))
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name.endswith('.jsonl'):
+                with open(os.path.join(d, name)) as fh:
+                    all_lines += [json.loads(l) for l in fh if l.strip()]
+    lines = all_lines
+    manifest = os.path.join(HERE, '..', '..', 'plugin', '.claude-plugin', 'plugin.json')
+    with open(manifest) as fh:
+        want_version = json.load(fh)['version']
+    for o in lines:
+        if o.get('pluginVersion') != want_version:
+            problems.append('pluginVersion ' + str(o.get('pluginVersion')) + ' != ' + want_version)
+            break
     if mode == 'run1':
         for want in ('session_start', 'wait_start', 'wait_end', 'prepare_end',
                      'compact_end', 'quiz_end', 'restore_end', 'audit_end', 'tokens'):
@@ -54,12 +75,21 @@ else:
         quiz = next((o for o in lines if o.get('event') == 'quiz_end'), None)
         if not quiz or not quiz.get('ok'):
             problems.append('the quiz was not graded ok')
-    else:
+    elif mode == 'run2':
         wait_end = next((o for o in lines if o.get('event') == 'wait_end'), None)
         if not wait_end:
             problems.append('no wait_end line')
         elif wait_end.get('why') != 'typing':
             problems.append('the wait ended with why ' + str(wait_end.get('why')) + ', want typing')
+    else:
+        whys = [o.get('why') for o in lines if o.get('event') == 'wait_end']
+        if 'esc' not in whys:
+            problems.append('no wait_end with why esc')
+        preps = [o for o in lines if o.get('event') == 'prepare_end']
+        if not any(o.get('whyNot') == 'cancelled' and o.get('cancelledBy') == 'esc' for o in preps):
+            problems.append('no prepare_end cancelled by esc')
+        if os.path.exists(os.path.join(os.path.dirname(usage), 'old.jsonl')):
+            problems.append('the old usage file was not dropped')
 
 if problems:
     for p in problems:
