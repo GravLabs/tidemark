@@ -87,5 +87,6 @@
    }
   }
  },
+ "note": "The two largest sessions ran before the last security fixes, which check each finding against the conversation. Replayed on the same sessions, that check kept all 40 findings on both models, so they were not run again.",
  "version": "0.1.2"
 }

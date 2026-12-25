@@ -212,6 +212,8 @@ def page():
         c = d.get('checks')
         if c:
             out += ['', f"Unit tests: {c['unit']}. Session tests: {c['session']}. Claude Code: {', '.join(c['claude'])}. Open findings of the security scanners: {c['findings']}. Runtime dependencies: 0."]
+        if d.get('note'):
+            out += ['', d['note']]
         out.append('')
     out += ['## What is measured', '',
             '- **Normal and poor compaction:** eight scripted conversations. "Poor" tells the summarizer to keep only the goal, to see what the repair can do.',
