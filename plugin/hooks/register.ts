@@ -140,6 +140,8 @@ async function forkAsk($: any, prompt: string, signal?: AbortSignal): Promise<{ 
   for (let attempt = 0; attempt < 2; attempt++) {
     if (signal?.aborted) return null
     const r = await $.model.fork({ prompt }, { signal })
+    // A cancel that lands while the fork runs must not send the next fork.
+    if (signal?.aborted) return null
     if (r.isAnswered) return { text: r.text, tokens: totalTokens(r.usage) }
   }
   return null
@@ -323,6 +325,7 @@ async function doQuiz($: any): Promise<void> {
     $.ui.log(finalLine(score(grades), lost))
     await run($, step(S, { type: 'quizGraded', ok: true, lost }))
   } catch {
+    if (cycle !== mine) return
     await run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
   }
 }
@@ -504,13 +507,22 @@ async function runNow($: any): Promise<void> {
   // quiet does not wait for the next turn.
   await feedQuiet($)
   await run($, step(S, { type: 'manual' }))
-  if (S.phase === 'DUE') {
+  if (S.phase === 'DUE' || S.phase === 'PREPARE') {
     const deadline = Date.now() + 30000
-    while (Date.now() < deadline && S.phase === 'DUE') {
-      const q = await quietOf($)
-      await feedQuiet($)
-      // The person asked now: when the moment turns quiet, ask again.
-      if (S.phase === 'DUE' && q.idle && q.draftEmpty) await run($, step(S, { type: 'manual' }))
+    let started = false
+    // Watch through the whole request: ask again only while nothing has
+    // started; once a preparation was cancelled, say so and stop.
+    while (Date.now() < deadline && S.phase !== 'WATCH' && S.phase !== 'COOL') {
+      if (S.phase === 'PREPARE') started = true
+      if (S.phase === 'DUE') {
+        if (started) {
+          $.ui.log('TIDEMARK: cancelled.')
+          break
+        }
+        const q = await quietOf($)
+        await feedQuiet($)
+        if (S.phase === 'DUE' && q.idle && q.draftEmpty) await run($, step(S, { type: 'manual' }))
+      }
       await $.clock.sleep(300)
     }
   }

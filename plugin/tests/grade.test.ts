@@ -107,6 +107,12 @@ test('parseGrades accepts bare JSON, fences and prose, in id order', () => {
   expect(prose.ok).toBe(true)
 })
 
+test('parseGrades rejects an id that was not asked and names it', () => {
+  const r = parseGrades('{"grades": [{"id": "p9", "verdict": "correct"}]}', ['p1'])
+  expect(r.ok).toBe(false)
+  expect((r as { error: string }).error).toContain('p9')
+})
+
 test('parseGrades fails when an id is missing', () => {
   const r = parseGrades('{"grades": [{"id": "p1", "verdict": "correct"}]}', IDS)
   expect(r.ok).toBe(false)
