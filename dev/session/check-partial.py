@@ -13,15 +13,18 @@ with open(path) as f:
 problems = []
 receipt = None
 deadline = time.time() + 20
-while time.time() < deadline and receipt is None:
+# A receipt starts as UNCHECKED and is updated after the audit: wait for that.
+while time.time() < deadline and (receipt is None or receipt['status'] == 'UNCHECKED'):
     for base in (manifest['cfg'], manifest['home']):
         for root, _dirs, files in os.walk(base):
             for name in files:
                 if name == 'receipt.json':
-                    with open(os.path.join(root, name)) as fh:
-                        receipt = json.load(fh)
-    if receipt is None:
-        time.sleep(0.3)
+                    try:
+                        with open(os.path.join(root, name)) as fh:
+                            receipt = json.load(fh)
+                    except ValueError:
+                        pass  # being rewritten right now
+    time.sleep(0.3)
 if receipt is None:
     problems.append('no receipt.json found')
 elif receipt['status'] != 'PARTIAL':

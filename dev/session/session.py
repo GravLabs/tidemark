@@ -226,6 +226,14 @@ def cmd_say(text):
     r = tmux(['-L', m['tmux'], 'send-keys', '-t', 's', '-l', text])
     if r.returncode != 0:
         fail('send-keys failed: ' + r.stderr.strip())
+    # An Enter sent before the text is drawn can get lost, so wait for the text.
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        screen = tmux(['-L', m['tmux'], 'capture-pane', '-p', '-t', 's']).stdout
+        if text[:20] in screen:
+            break
+        time.sleep(0.1)
+    time.sleep(0.3)
     tmux(['-L', m['tmux'], 'send-keys', '-t', 's', 'Enter'])
 
 
