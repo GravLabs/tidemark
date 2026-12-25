@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
+import { projectFolder } from '../src/store'
 import { hash12 } from '../src/usage'
 
 // The whole /tidemark now path against a scripted engine. Every model reply
@@ -19,7 +20,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, nextSid: null as string | null, deadline: () => {} }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: '2.1.358', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -54,7 +55,10 @@ function engine(on: any) {
     if (text === null) throw new Error('grader gone')
     return { value: { isAnswered: true, text, model: 'm', usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
   })
-  on('session.version', () => val({ version: '0' }))
+  on('session.version', () => val({ version: x.version }))
+  on('settings.read', () => val({ enabledPlugins: x.enabled }))
+  on('fs.list', (_: any, e: any) => val(x.folders[e.path] ?? []))
+  on('fs.remove', (_: any, e: any) => { x.removed.push(e.path); return val(undefined) })
   on('session.root', () => val('/p'))
   on('session.id', () => val(x.sid))
   on('session.redact', (_: any, e: any) => val(e.text ?? e))
@@ -874,4 +878,42 @@ test('switching to another conversation during a preparation records it under th
   expect(x.compactions).toBe(0)
   const ends = (x.usage.get('/data/usage/' + hash12('s') + '.jsonl') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.event === 'prepare_end')
   expect(ends.map((l) => l.cancelledBy)).toEqual(['session_end'])
+})
+
+test('an untested release and another compaction plugin are each mentioned once, not in every session', async ($: any, on: any) => {
+  const x = engine(on)
+  x.version = '9.9.9'
+  x.enabled = { 'compact-plus@compact-plus': true }
+  const begin = () => $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await begin()
+  await until(() => x.logs.length === 2, 'both notices')
+  expect(x.logs[0]).toContain('not tested on Claude Code 9.9.9')
+  expect(x.logs[1]).toContain('compact-plus also manages compactions')
+  await begin()
+  await tick(200)
+  expect(x.logs.length).toBe(2)
+  x.version = '9.9.10'
+  await begin()
+  await until(() => x.logs.length === 3, 'a notice for the next release')
+})
+
+test('a tested release says nothing at the start', async ($: any, on: any) => {
+  const x = await start($, on)
+  await tick(200)
+  expect(x.logs).toEqual([])
+})
+
+test('after a cycle the oldest records go, file by file, and nothing else is touched', async ($: any, on: any) => {
+  const x = await start($, on)
+  const project = '/data/' + projectFolder('/p')
+  const dir = (name: string, isLink = false) => ({ name, kind: isLink ? 'other' : 'dir', isLink })
+  const at = (i: number) => '2026-01-' + String(i).padStart(2, '0') + 'T10-00-00-000Z'
+  x.folders[project] = [dir('one'), dir('linked', true), { name: 'scores.jsonl', kind: 'file' }]
+  x.folders[project + '/one'] = [...Array.from({ length: 21 }, (_, i) => dir(at(i + 1))), dir('my-notes')]
+  x.folders[project + '/linked'] = [dir(at(1))]
+  x.forks[await toQuiz($, x)].answer(answers())
+  await until(() => x.removed.length > 0, 'the clean-up')
+  await tick(100)
+  const old = project + '/one/' + at(1)
+  expect(x.removed).toEqual([old + '/map.json', old + '/probes.json', old + '/receipt.json', old, project + '/one'])
 })

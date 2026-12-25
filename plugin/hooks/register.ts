@@ -7,10 +7,11 @@ import type { InternalState } from '../src/machine'
 import type { Action, Grade, Probe, RestoreMap } from '../src/types'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
-import { gapNote, finalLine, auditOutcome, restoreDeniedLine } from '../src/restore'
+import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain } from '../src/restore'
 import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
-import { recordDir, recordFiles, scoreLine } from '../src/store'
+import { recordDir, recordFiles, scoreLine, projectFolder, oldCycles, CYCLE_FILES } from '../src/store'
+import { versionNotice, otherPlugins, otherNotice } from '../src/notices'
 import type { Receipt } from '../src/store'
 import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, PLUGIN_VERSION } from '../src/usage'
 
@@ -707,7 +708,7 @@ async function doAudit($: any): Promise<void> {
     }
     if (mine.audit.status === 'PARTIAL') {
       const names = mine.audit.missing
-        .map((id) => (mine.map?.probes.find((p) => p.id === id)?.expected ?? id))
+        .map((id) => plain(mine.map?.probes.find((p) => p.id === id)?.expected ?? id, 80))
         .join(', ')
       $.ui.log('TIDEMARK: still missing: ' + names + '.')
     }
@@ -722,9 +723,7 @@ async function doAudit($: any): Promise<void> {
 // ---- record ----
 
 async function cycleDir($: any): Promise<string> {
-  const root = await $.session.root()
-  // Two projects can share a folder name, so the full path names the folder.
-  const project = root.replace(/\//g, '_')
+  const project = projectFolder(await $.session.root())
   const session = await $.session.id()
   return recordDir(dataDir ?? '', project, session, cycle?.folder ?? '0')
 }
@@ -815,9 +814,52 @@ async function doRecord($: any): Promise<void> {
     }) + '\n')
     lastScore = sc.score
     if (sc.score === null) $.ui.log(finalLine(null, 0))
+    // Not awaited: tidying up never holds a cycle.
+    void deleteOld($, dir.split('/').slice(0, -2).join('/')).catch(() => {
+      /* next time */
+    })
   } catch {
     /* the recorded event still closes the cycle */
   }
+}
+
+/**
+ * Keep the newest cycles of a project and delete the rest. Only files we
+ * write, by name, and then folders that are empty: $.fs.remove refuses others.
+ */
+async function deleteOld($: any, projectDir: string): Promise<void> {
+  const cycles: { session: string; folder: string }[] = []
+  for (const s of await $.fs.list(projectDir)) {
+    if (s.kind !== 'dir' || s.isLink) continue
+    for (const c of await $.fs.list(projectDir + '/' + s.name)) {
+      if (c.kind === 'dir' && !c.isLink) cycles.push({ session: s.name, folder: c.name })
+    }
+  }
+  for (const old of oldCycles(cycles)) {
+    const session = projectDir + '/' + old.session
+    for (const path of [...CYCLE_FILES.map((f) => session + '/' + old.folder + '/' + f), session + '/' + old.folder, session]) {
+      try {
+        await $.fs.remove(path)
+      } catch {
+        /* already gone, or a folder that still holds something */
+      }
+    }
+  }
+}
+
+// ---- what to tell at the start ----
+
+/** Each notice once: again only when the release or the other plugins change. */
+async function notices($: any): Promise<void> {
+  const tell = async (key: string, value: string, line: string | null): Promise<void> => {
+    if (line === null || (await $.store.get(key)) === value) return
+    await $.store.set(key, value)
+    $.ui.log(line)
+  }
+  const { version } = await $.session.version()
+  await tell('toldVersion', version, versionNotice(version))
+  const others = otherPlugins(await $.settings.read({ key: 'enabledPlugins' }))
+  await tell('toldOthers', others.join(), otherNotice(others))
 }
 
 // ---- the /tidemark command ----
@@ -897,6 +939,11 @@ export const register: Register = (on, options: any) => {
       argumentHint: '[now | on | off | usage [on|off]]',
     })
     const result = await next(e)
+    if (e.isInteractive !== false) {
+      void notices($).catch(() => {
+        /* a notice is never worth an error */
+      })
+    }
     // Usage setup happens after the session is up and is not awaited: the
     // session must not start later because of it.
     void (async () => {
