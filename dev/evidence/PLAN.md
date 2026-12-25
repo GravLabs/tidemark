@@ -21,15 +21,21 @@ measure chance. A session in which TIDEMARK put nothing back should differ from 
 
 ## Tasks
 
-- Not written by anyone who knows how TIDEMARK works, and not chosen after seeing its results.
-- Every task must pass with its reference solution and fail without the second half's work.
+- [EvoCode-Bench](https://github.com/UniPat-AI/EvoCodeBench): 26 coding tasks by independent authors, published before TIDEMARK existed.
+  Each is one session with 5 to 15 requests. The specification is only in the conversation, later requests change earlier ones, and the
+  tests keep checking what was asked before. They also say which request each case belongs to.
+- The sessions never see the tests. They run on a copy of the project after each request.
+- A task is left out only if its own reference solution passes less than 98% of the last tests here, decided before any session.
+- If there is no time for all of them, the order is that of the SHA-256 of their names, so that nobody picks.
+- The first half is the first half of the requests, rounded down.
 - All tasks are reported, including those where nothing happens.
 
 ## Measures
 
-- **Main:** share of hidden tests passed, tidemark minus plain, averaged per task and then over tasks. 95% interval by resampling
-  whole tasks.
-- **Also:** tasks solved completely; how often plain loses to full by 10 points or more (how often a compaction really hurts); tokens and
+- **Main:** share of test cases passed, averaged over the requests of the second half (the benchmark's own "case score"), tidemark minus
+  plain, averaged per task and then over tasks. 95% interval by resampling whole tasks. A project that does not build passes none.
+- A session that breaks for a technical reason is repeated once in all arms; how often is reported.
+- **Also:** the same for cases that belong to requests from before the compaction; tasks solved completely; how often plain loses to full by 10 points or more (how often a compaction really hurts); tokens and
   time in the second half; how often TIDEMARK put something back.
 
 ## Decision, fixed now
