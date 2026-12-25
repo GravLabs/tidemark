@@ -10,7 +10,7 @@ import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain, uncheckedEn
 import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { compactInstructions } from '../src/instructions'
-import { lostFindings } from '../src/findings'
+import { findingsPrompt, lostFindings, parseFindings } from '../src/findings'
 import { recordDir, recordFiles, scoreLine, projectFolder, oldCycles, CYCLE_FILES } from '../src/store'
 import { versionNotice, otherPlugins, otherNotice } from '../src/notices'
 import type { Receipt } from '../src/store'
@@ -18,6 +18,8 @@ import { usageLine, hash12, kindCounts, staleFiles, usageEnabled, usagePath, usa
 
 /** A request that came back cut off, though we did not stop it. */
 class Interrupted extends Error {}
+/** How long a finished preparation waits for the small findings. */
+const FINDINGS_WAIT_MS = 15000
 const POLL_MS = 200
 const STALE_LIMIT = 2
 let budgetMs = 90000
@@ -408,6 +410,14 @@ async function forkAnswers($: any, probes: Probe[], signal?: AbortSignal): Promi
   return null
 }
 
+/** The small findings. Never a reason to wait for long, to stop or to fail: without them the rest still works. */
+async function askFindings($: any, signal: AbortSignal): Promise<string[]> {
+  const r = await $.model.fork({ prompt: findingsPrompt() }, { signal })
+  if (!r.isAnswered) return []
+  addTok(r.usage)
+  return parseFindings(r.text)
+}
+
 async function gradeAll($: any, probes: Probe[], answers: Record<string, string>, signal?: AbortSignal): Promise<Grade[] | null> {
   const fixed: Grade[] = []
   const items: { id: string; question: string; expected: string; answer: string }[] = []
@@ -479,6 +489,8 @@ async function doPrepare($: any): Promise<void> {
     // The one retry serves both a reply that does not parse and a set that
     // fails hasRequired; the problem text names what was wrong.
     let map: RestoreMap | null = null
+    // Alongside the map, so that it takes no time of its own.
+    const findings = askFindings($, signal).catch(() => [])
     let validated: { kept: Probe[]; dropped: Dropped[] } | null = null
     let problem: string | undefined
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -505,6 +517,9 @@ async function doPrepare($: any): Promise<void> {
     }
     if (map === null || validated === null || cycle !== mine) return finishPrepared($, my, false)
     cycle.map = map
+    void findings.then((found) => {
+      map.findings = found
+    })
     cycle.kept = validated.kept
     cycle.dropped = validated.dropped
 
@@ -534,6 +549,9 @@ async function doPrepare($: any): Promise<void> {
     // about the goal no longer voids the whole measurement.
     cycle.measured = hasRequired(validated.kept) && kept.length >= 4
     if (!cycle.measured) mine.whyNot = WhyNot.TooFewAfterBaseline
+    // Everything else is ready: a little more patience for the findings.
+    await Promise.race([findings, $.clock.sleep(FINDINGS_WAIT_MS)])
+    if (cycle !== mine) return
     cycle.preparedMs = (await $.clock.now()) - cycle.startedAt
     return finishPrepared($, my, cycle.measured)
   } catch (err) {

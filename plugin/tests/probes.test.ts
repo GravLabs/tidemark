@@ -76,7 +76,7 @@ test('a bad line costs that line and not the whole map', () => {
   const entry = { id: 'e1', kind: Kind.Goal, text: 'a' }
   const good = { id: 'p1', entry: 'e1', kind: Kind.Goal, grade: GradeBy.Model, question: 'q', expected: 'e' }
   const read = (entries: unknown[], probes: unknown[]) => parseMap(JSON.stringify({ entries, probes }))
-  const only = { ok: true, value: { entries: [entry], probes: [good], findings: [] } }
+  const only = { ok: true, value: { entries: [entry], probes: [good] } }
   // Probes: another kind than its entry, no such entry, a repeated id, an unknown grade, not an object.
   for (const bad of [{ ...good, id: 'p2', kind: Kind.NextStep }, { ...good, id: 'p2', entry: 'e7' }, { ...good, question: 'again' }, { ...good, id: 'p2', grade: 'vibes' }, 3]) {
     expect(read([entry], [good, bad])).toEqual(only)
@@ -280,7 +280,6 @@ test('mapPrompt says what it must say', () => {
   expect(p).toContain('CLAUDE.md')
   expect(p).toContain('no tools are available')
   expect(p).toContain('exactly one question for every entry, and at most 12 entries in all')
-  expect(p).toContain('"findings": a list of strings, at most 40')
 })
 
 test('quizPrompt asks exact probes for the bare value only (point 1)', () => {
@@ -398,7 +397,7 @@ test('an exact answer with a backslash or quotes is found in the conversation', 
 test('every kind can be parsed, and the prompt names it', () => {
   for (const kind of Object.values(Kind)) {
     const map = { entries: [{ id: 'e1', kind, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind, grade: GradeBy.Exact, question: 'q?', expected: 'x' }] }
-    expect(parseMap(JSON.stringify(map))).toEqual({ ok: true, value: { ...map, findings: [] } })
+    expect(parseMap(JSON.stringify(map))).toEqual({ ok: true, value: { ...map } })
     expect(mapPrompt()).toContain('"' + kind + '"')
   }
   expect(parseMap('{"entries": [{"id": "e1", "kind": "nonsense", "text": "x"}], "probes": []}').ok).toBe(false)

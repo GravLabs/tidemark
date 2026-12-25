@@ -35,8 +35,11 @@ test('a long summary and many findings take no time', () => {
   expect(Date.now() - began).toBeLessThan(1500)
 })
 
+const reply = (findings: unknown) => parseFindings('Here: ' + JSON.stringify({ findings }))
+
 test('parseFindings keeps plain lines, each once, and not too many', () => {
-  expect(parseFindings(['a', 'a', '', 3, null, 'b\n\u001b[31mc'])).toEqual(['a', 'b [31mc'])
-  expect(parseFindings(Array.from({ length: 90 }, (_, i) => 'x' + i)).length).toBe(FINDINGS_MAX)
-  for (const odd of [undefined, null, 'x', {}]) expect(parseFindings(odd)).toEqual([])
+  expect(reply(['a', 'a', '', 3, null, 'b\n\u001b[31mc'])).toEqual(['a', 'b [31mc'])
+  expect(reply(Array.from({ length: 90 }, (_, i) => 'x' + i)).length).toBe(FINDINGS_MAX)
+  for (const odd of [undefined, null, 'x', {}]) expect(reply(odd)).toEqual([])
+  for (const text of ['', 'none', '[]', '{"findings": [']) expect(parseFindings(text)).toEqual([])
 })

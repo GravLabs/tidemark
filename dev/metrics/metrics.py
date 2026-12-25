@@ -37,7 +37,7 @@ NAMES = {Engine.CLOUD: 'Sonnet 5.6', Engine.LOCAL: 'Qwen4 35B-A3B, 8-bit, local'
 LARGEST = {Engine.CLOUD: 950_000, Engine.LOCAL: 450_000}
 # little-to-lose holds one fact, so its truth is only ever 0 or 100.
 REPAIR = [s for s in SCENARIOS if s != 'little-to-lose']
-OURS = {'map', 'before', 'after1'}
+OURS = {'map', 'findings', 'before', 'after1'}
 
 
 def version():

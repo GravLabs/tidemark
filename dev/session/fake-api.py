@@ -34,6 +34,7 @@ DEFAULT_REPLIES = {
     'turn': 'ack',
     'summarize': '<analysis>a</analysis><summary>SUMMARYMARK the work so far</summary>',
     'fork': 'forkreply',
+    'findings': '{"findings": []}',
 }
 
 # Fork replies can be a plain string or an object keyed by the occurrence
@@ -163,7 +164,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # The prompt is not always the last user message: the engine appends
         # reminder rows after it. Classify on every user message.
         joined = ' '.join(texts)
-        if 'Grade each item' in joined:
+        if 'List the small findings' in joined:
+            kind = 'findings'
+        elif 'Grade each item' in joined:
             kind = 'grader'
         elif 'QUIZ-' in joined or 'restore map' in joined or 'not known' in joined:
             kind = 'fork'

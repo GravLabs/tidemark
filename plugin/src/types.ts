@@ -170,7 +170,7 @@ export type Probe = {
 export type RestoreMap = {
   entries: Entry[]
   probes: Probe[]
-  /** Small things that came up along the way and nobody acted on; see src/findings.ts. */
+  /** Small things that came up along the way and nobody acted on; asked for separately, see src/findings.ts. */
   findings?: string[]
 }
 

@@ -2,7 +2,6 @@
 // no I/O. See docs/design.md, "Map and probe format".
 
 import { DropReason, GradeBy, Kind, type Dropped, type Entry, type Parsed, type Probe, type RestoreMap } from './types'
-import { parseFindings } from './findings'
 
 /** One question per map entry, up to this many. */
 const CAP = 12
@@ -136,7 +135,7 @@ export function parseMap(text: string): Parsed<RestoreMap> {
   }
   const problem = [...read.entries, ...read.probes].find((v) => !v.ok)
   if (parsed.entries.length > 0 && entries.size === 0) return { ok: false, error: problem && !problem.ok ? problem.error : 'no usable entry' }
-  return { ok: true, value: { entries: [...entries.values()], probes: [...probes.values()], findings: parseFindings(parsed.findings) } }
+  return { ok: true, value: { entries: [...entries.values()], probes: [...probes.values()] } }
 }
 
 export function validateProbes(map: RestoreMap, conversation: string): { kept: Probe[]; dropped: Dropped[] } {
@@ -224,15 +223,13 @@ export function mapPrompt(problem?: string): string {
   return [
     ...(problem ? [problem] : []),
     'Read this conversation and write a restore map as JSON only, no prose, no tools are available.',
-    'The JSON must have exactly three keys:',
+    'The JSON must have exactly two keys:',
     '- "entries": a list of short entries that point to sources instead of copying them.',
     '  Each entry: { "id": string, "kind": one of ' + Object.values(Kind).map((k) => JSON.stringify(k)).join(', ') + ',',
     '  "text": string, "pointer"?: string }.',
     '  The pointer is a file path with line range, or an id, where the entry came from.',
     '- "probes": exactly one question for every entry, and at most 12 entries in all, each { "id": string, "entry": the entry id it tests,',
     '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
-    '- "findings": a list of strings, at most 40, from the whole conversation: every small thing that came up along the way and that nobody acted on,',
-    '  such as a hard-coded limit, an odd value or a bug left alone. Each in under 25 words, with its file and exact value. No entry and no probe for these. An empty list when there are none.',
     'Rules:',
     '- A "goal" and a "next_step" probe are required; use the other kinds when the conversation has them.',
     '- Grade "exact" only for paths, file names, ids and codes, without line numbers, and copy the expected value word for word from the conversation; the expected holds the bare value and nothing else.',
