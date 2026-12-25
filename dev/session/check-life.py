@@ -23,16 +23,19 @@ if len(summarizes) < expected:
 
 receipts = []
 deadline = time.time() + 25
-while time.time() < deadline and len(receipts) < expected:
+# A receipt starts as UNCHECKED and is updated after the audit: wait for that.
+while time.time() < deadline and (len(receipts) < expected or any(r['status'] == 'UNCHECKED' for r in receipts)):
     receipts = []
     for base in (manifest['cfg'], manifest['home']):
         for root, _dirs, files in os.walk(base):
             for name in files:
                 if name == 'receipt.json':
-                    with open(os.path.join(root, name)) as fh:
-                        receipts.append(json.load(fh))
-    if len(receipts) < expected:
-        time.sleep(0.3)
+                    try:
+                        with open(os.path.join(root, name)) as fh:
+                            receipts.append(json.load(fh))
+                    except ValueError:
+                        pass  # being rewritten right now
+    time.sleep(0.3)
 if len(receipts) < expected:
     problems.append('only ' + str(len(receipts)) + ' receipts, wanted ' + str(expected))
 for receipt in receipts:
