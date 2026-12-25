@@ -2,19 +2,27 @@
 
 ## 0.1.1, 2026-12-25
 
+**Security**, from a review of 0.1.0. Please update.
+
+- Keys right behind a line break could be saved unhidden in the records. Texts are now redacted one by one, before they are
+  put into a file. Records made with 0.1.0 may hold such keys: delete `~/.claude/plugins/data/tidemark-gravlabs` if in doubt.
+- A huge or malformed reply from the model could hold up your prompts and crash the plugin. It is now refused.
+- The note that puts lost items back says that it is background and not instructions, since its text can come from files and
+  web pages. Items the conversation never contained, or the session could not confirm, are no longer put back. Every item is
+  one plain line without hidden characters.
+
+**New**
+
 - Old records are deleted: the newest 20 compactions per project are kept.
 - One notice when your Claude Code release has not been tested, and one when another plugin also manages compactions.
-- Security, found in a review before this release:
-  - Keys right behind a line break could be saved unhidden in the records. Texts are now redacted one by one.
-  - A huge or malformed reply from the model could hold up your prompts and crash the plugin. It is now refused.
-  - Items the conversation never contained, or the session could not confirm, are no longer put back.
-- Typing cancels a preparation to the end, also with a budget above 90 seconds.
 - After two failed compactions in a row, automatic starts stop and say so.
+
+**Fixed**
+
+- Typing cancels a preparation to the end, also with a budget above 90 seconds.
 - Exact answers with a backslash or quotes, such as Windows paths, are no longer thrown out.
-- Security: the note that puts lost items back now says that it is background and not instructions, since its text can come
-  from files and web pages. Text written by the model is reduced to one plain line before it is shown or put back.
-- Folder names for records are valid on every system. Records from 0.1.0 stay in their old folders; delete them by hand if
-  you don't want them.
+- Folder names for records are valid on every system. Records from 0.1.0 stay in their old folders and are not deleted by
+  themselves.
 - Messages no longer show the plugin's name twice.
 
 ## 0.1.0, 2026-12-25

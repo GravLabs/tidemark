@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
+import { TESTED } from '../src/notices'
 import { projectFolder } from '../src/store'
 import { hash12 } from '../src/usage'
 
@@ -20,7 +21,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; empty: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: '2.1.358', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', tokens: 1000, percent: undefined as string | undefined, time: 1_800_000_000_000, status: [] as (string | undefined)[], toasts: [] as string[], saved: new Map<string, unknown>(), badDisk: false, graders: null as null | ((text: string | null) => void)[], usage: new Map<string, string>(), marker: '', config: { usageLog: true } as Record<string, unknown>, sid: 's', slowUsage: false, slowDisk: false, version: TESTED.at(-1) ?? '', enabled: {} as Record<string, unknown>, folders: {} as Record<string, unknown[]>, removed: [] as string[], files: new Map<string, string>(), versions: new Map<string, number>(), onRead: (_path: string) => {}, secret: '', nextSid: null as string | null, deadline: () => {} }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))

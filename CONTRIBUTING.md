@@ -17,6 +17,8 @@ Bug reports and ideas are welcome as issues. For a larger change, open an issue 
 ./check.sh                # validates the plugin and runs the unit tests
 dev/session/selftest      # one session test; the others are beside it
 dev/release-check.sh      # must pass before a release
+dev/session/all           # every session test, about 15 minutes
+dev/daily-check.py        # is there a reason to release: a new Claude Code, an alert, a failed check?
 ```
 
 They use Claude Code from `~/.local/share/claude/versions/2.1.357`. Set `TIDEMARK_CLAUDE` to use another one. Session tests
