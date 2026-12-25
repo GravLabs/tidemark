@@ -21,7 +21,7 @@ try() {
   $S wait-log "PROMPT-ONE" >/dev/null || fail "$1: the prompt never reached the API"
   sleep 2
   $S say "/tidemark" || fail "$1: status"
-  see "TIDEMARK: ready" || fail "$1: no status"
+  see "tidemark: ready" || fail "$1: no status"
   if [ -n "$3" ]; then see "Context is $3 of the way" || fail "$1: want $3"
   else ! $S show 40 | grep -q "of the way" || fail "$1: shows a fill although nothing compacts by itself"; fi
   echo "pointtest $1: PASS"

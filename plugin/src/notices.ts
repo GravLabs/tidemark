@@ -23,7 +23,7 @@ export function versionNotice(version: string, tested: readonly string[] = TESTE
   const last = parts(tested[tested.length - 1] ?? '')
   if (v === null || first === null || last === null) return null
   if (compare(v, first) >= 0 && compare(v, last) <= 0) return null
-  return 'TIDEMARK: not tested on Claude Code ' + v.join('.') + ' yet. If something looks wrong, type /tidemark off.'
+  return 'not tested on Claude Code ' + v.join('.') + ' yet. If something looks wrong, type /tidemark off.'
 }
 
 /** The enabled plugins that also manage compactions, from the `enabledPlugins` setting. */
@@ -37,5 +37,5 @@ export function otherPlugins(enabled: unknown): string[] {
 
 export function otherNotice(names: string[]): string | null {
   if (names.length === 0) return null
-  return 'TIDEMARK: ' + names.join(' and ') + ' also manages compactions. Use only one of them, or scores and notes may be wrong.'
+  return names.join(' and ') + ' also manages compactions. Use only one of them, or scores and notes may be wrong.'
 }

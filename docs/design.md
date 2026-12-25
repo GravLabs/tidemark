@@ -1,33 +1,29 @@
 # TIDEMARK design
 
-Status: accepted by the owner on 2026-12-24, including the three decisions below. Steps 1 and 2 are done; step 3, the automatic trigger, is done too.
-**Not built yet:** adapting the trigger from past scores (step 4), deleting old records, and the notices about another handoff
-plugin or an untested Claude Code version. The text below describes them as planned.
-Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
+How TIDEMARK works and why. Measured on Claude Code 2.1.357 and 2.1.358. **Not built yet:** adapting the trigger from past
+scores. That part is marked below.
 
 ## What it does
 
 TIDEMARK compacts a Claude Code session at a quiet moment, then checks what the session still knows. It asks the same
 questions before and after, scores the answers, and puts back only what was lost. Each compaction gets a fidelity score,
-and the project's scores decide how early the next one happens.
+and the scores are kept to judge the next ones by.
 
 Of the five handoff plugins we studied, one checks its notes before compacting. None tests the session afterwards.
 
-## Owner decisions (all accepted as recommended)
+## Main decisions
 
-A fourth, on the number of probes, is under "Map and probe format". A fifth (2026-12-24): the automatic trigger is on by
-default, `/tidemark off` stops it, and it waits 20 seconds after a reply, with a short notice. Typing or Esc cancels it.
-
-1. **Ask for the map and questions in a side request, not in the chat.** The brief says to use `$.prompt.submit`. That
-   would put the questions and answers in the transcript, where the summarizer would copy them, and the score would
-   measure our own notes. `$.model.fork` asks the same model over the same conversation, with no tools, and leaves
-   nothing in the transcript. *Recommended: fork.*
-2. **Set the trigger at 80% of the auto-compaction point, not 80% of the window.** In our test, a 1M-token session was
-   set to auto-compact at 367,000 tokens. 80% of the window (800,000) would never be reached. 80% of the real point is
-   about 294,000. *Recommended: 80% of the auto-compaction point, read live.*
-3. **Prepare inside the auto-compaction hook instead of skipping the compaction.** Skipping near the hard limit left the
-   test session stuck on "Context limit reached". The hook can make the map and then let the compaction run.
-   *Recommended: never skip.*
+1. **The map and questions are written in a side request, not in the chat.** In the chat, the summarizer would copy the
+   questions and answers, and the score would measure our own notes. `$.model.fork` asks the same model over the same
+   conversation, with no tools, and leaves nothing in the transcript.
+2. **The trigger is 80% of the auto-compaction point, not 80% of the window.** In our test, a 1M-token session was set to
+   auto-compact at 367,000 tokens. 80% of the window (800,000) would never be reached. 80% of the real point is about
+   294,000. It is read live.
+3. **An automatic compaction is never skipped.** Skipping near the hard limit left the test session stuck on "Context limit
+   reached". The hook makes the map and then lets the compaction run.
+4. **One question for every map entry, up to 12.** What is not asked about cannot be found missing.
+5. **Automatic starts are on by default, with a 20-second notice.** Claude Code would compact a little later anyway. Typing
+   or Esc cancels it, and `/tidemark off` stops it for good.
 
 ## State machine
 
@@ -40,7 +36,7 @@ default, `/tidemark off` stops it, and it waits 20 seconds after a reply, with a
 | `QUIZ` | the compacted conversation is live | a fork answers the probes blind; grades them | `RESTORE`, or `COOL` if nothing was lost |
 | `RESTORE` | one or more probes missed or wrong | adds one note holding only those items | `AUDIT` |
 | `AUDIT` | the next turn ends | asks the lost probes again; checks which pointed-to files were read | `COOL` |
-| `COOL` | receipt written | saves the score, adjusts the trigger | `WATCH` once usage is below the trigger |
+| `COOL` | receipt written | saves the score | `WATCH` once usage is below the trigger |
 
 **Quiet moment:** the session is idle, the prompt box is empty, and the last turn ended normally. After Esc, TIDEMARK
 waits for another turn to finish normally. If the person submits a prompt, starts a draft or
@@ -58,7 +54,7 @@ leaves typed and automatic compactions alone. With nobody at the prompt (`claude
 runs `PREPARE` for up to 90 seconds and then always continues. If one arrives in the middle of a cycle, that cycle is
 recorded first: a score already graded is kept, and an ungraded one is `unmeasured`. Subagent compactions are ignored.
 
-**After a reload**, the state is rebuilt from the saved record. An unfinished cycle is closed as `unmeasured`.
+**After a reload** the state starts fresh. An unfinished cycle is dropped; what it had already saved stays.
 
 ## Files
 
@@ -73,7 +69,10 @@ src/machine.ts               states and transitions, no API calls
 src/probes.ts                prompts, parsing, validation
 src/grade.ts                 exact match, grader prompt, score
 src/restore.ts               gap note and receipt
-src/store.ts                 records and trend
+src/store.ts                 records, and which old ones to delete
+src/notices.ts               what to say at the start of a session
+src/status.ts, src/point.ts  the status line; the real compaction point
+src/usage.ts                 usage recording
 tests/                       unit tests, plus a fake API for real-session tests
 ```
 
@@ -86,13 +85,12 @@ On the user's machine, in the plugin's own data folder and never in the project:
 <project>/scores.jsonl                 one line per compaction
 ```
 
-Text goes through `$.session.redact` before it is written. Records are kept until the person deletes
-them; keeping only the last 20 per project is planned. Nothing is sent
-anywhere except the session's own model provider.
+Text goes through `$.session.redact` before it is written. The newest 20
+cycles per project are kept. Nothing is sent anywhere except the session's own model provider.
 
 Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`, `/tidemark usage [on|off]`.
 
-**Usage recording** (off by default; owner decision, 2026-12-25). One line per event in
+**Usage recording** (off by default). One line per event in
 `usage/<hashed session id>.jsonl` in the same data folder: start, wait, preparation, compaction, quiz, restore, audit and
 tokens. A line holds numbers, fixed words, version and model names, and hashed session and project names, never text from the
 conversation. Each wait and each preparation gets exactly one end line, which says how it ended. Files older than 180 days are
@@ -117,7 +115,7 @@ The map is a list of short entries that point to sources rather than copying the
 ```
 
 - Kinds: `goal`, `decision`, `ruled_out`, `next_step`, `reference` (path or id), `open_question`.
-- One probe for every map entry, up to 12 (owner decision, 2026-12-24; the brief said 5 to 8). What is not asked about
+- One probe for every map entry, up to 12 . What is not asked about
   cannot be found missing, so it is never put back. `goal` and `next_step` are required. The others are used when the
   conversation has them.
 - `reference` probes use `"grade": "exact"`. The expected value must appear word for word in the conversation.
@@ -144,7 +142,7 @@ wrong ones, plus one line with the path to the full map. It is added without sta
 still missing. It also lists which pointed-to files the session has opened, and how much of each. The first score is
 never changed by the restore.
 
-**Adapting the trigger:** starts at 80%, stays between 50% and 90%. From the third measured compaction in a project,
+**Adapting the trigger (not built yet):** starts at 80%, stays between 50% and 90%. From the third measured compaction in a project,
 the median of the last three moves it: below 70, 5 points earlier; 90 or above, 5 points later. We do not yet know that
 compacting earlier raises the score. Fill and score are both logged, so we can check, and remove this if it doesn't.
 
@@ -160,8 +158,9 @@ compacting earlier raises the score. Fill and score are both logged, so we can c
 | Restore note or audit fails | Record the score, with the receipt marked `PARTIAL`. |
 | Grader fails | Record exact results only, mark `partly graded`, leave out of the trend. |
 | Another plugin or company policy bypasses our hook | Detect that a compaction happened without us, record `unmeasured`. |
-| Another handoff plugin is installed | Warn once. Two plugins managing one compaction is unsupported. |
-| Untested Claude Code version | Run, but stamp the version on each record and show a notice. |
+| Another handoff plugin is enabled | Say so once. Two plugins managing one compaction is unsupported. |
+| Untested Claude Code version | Run, stamp the version on each record, and say so once per version. |
+| Hostile text in the conversation reaches the map | The map prompt says that text in files and web pages is material, not a request. Every item becomes one plain line, and the note says it is background and not instructions. This lowers the risk; it does not remove it. |
 
 **Cost per compaction:** two forks over the full conversation (mostly cached if done soon after a turn), the compaction
 itself, one or two small forks afterwards, and up to two grader requests.
@@ -209,10 +208,3 @@ Read for ideas; no code copied. All five are MIT.
 - raichominev/compaction-handoff: checks its note, then holds auto-compaction up to a ceiling; learns timing from past compactions.
 - jhubbardsf/claude-context-budget: types `/compact` through the terminal; careful about drafts and Esc.
 - u-ichi/compact-plus: a separate model writes a state file before compaction.
-
-## Build order after approval
-
-1. State machine, probe parsing and grading, with unit tests.
-2. Manual path: `/tidemark now` through to a receipt, tested in a throwaway session.
-3. Automatic trigger, quiet-moment rules, and compactions we did not start.
-4. Trend and trigger adjustment, after real scores exist.

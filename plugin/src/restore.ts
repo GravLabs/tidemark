@@ -56,16 +56,16 @@ export function gapNote(map: RestoreMap, grades: Grade[], mapPath: string, unche
 
 /** The one short line shown to the person at the end. */
 export function finalLine(score: Score | null, restored: number): string {
-  if (!score || score.score === null) return 'TIDEMARK: this compaction was not measured.'
+  if (!score || score.score === null) return 'this compaction was not measured.'
   const kept = 'kept ' + score.score + ' of 100'
-  if (restored > 0) return 'TIDEMARK: ' + kept + '. Put back ' + restored + (restored === 1 ? ' item.' : ' items.')
-  return 'TIDEMARK: ' + kept + '.'
+  if (restored > 0) return kept + '. Put back ' + restored + (restored === 1 ? ' item.' : ' items.')
+  return kept + '.'
 }
 
 /** The one line shown when the restore note could not be added. */
 export function restoreDeniedLine(score: Score | null): string {
-  if (!score || score.score === null) return 'TIDEMARK: this compaction was not measured.'
-  return 'TIDEMARK: kept ' + score.score + ' of 100. The lost items could not be put back.'
+  if (!score || score.score === null) return 'this compaction was not measured.'
+  return 'kept ' + score.score + ' of 100. The lost items could not be put back.'
 }
 
 /** RESTORED only if every lost probe is answered correctly at the audit. */

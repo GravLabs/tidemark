@@ -1,0 +1,70 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Every morning, on the newest Claude Code: does it still work there?
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.os }}, Claude Code ${{ matrix.claude }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        claude: ['2.1.357', '2.1.358', latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install Claude Code
+        env:
+          VERSION: ${{ matrix.claude }}
+        run: npm install -g "@anthropic-ai/claude-code@$VERSION"
+      - name: Validate and test
+        run: |
+          export TIDEMARK_CLAUDE="$(command -v claude)"
+          "$TIDEMARK_CLAUDE" --version
+          ./check.sh
+      - name: Test the usage report
+        run: python3 dev/usage/test-report.py
+
+  session:
+    name: Real sessions (Claude Code ${{ matrix.claude }})
+    strategy:
+      fail-fast: false
+      matrix:
+        claude: ['2.1.357', '2.1.358', latest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install Claude Code and tmux
+        env:
+          VERSION: ${{ matrix.claude }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$VERSION"
+          command -v tmux || { sudo apt-get update && sudo apt-get install -y tmux; }
+      - name: Run every session test
+        run: dev/session/all "$(command -v claude)"

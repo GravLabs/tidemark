@@ -284,7 +284,7 @@ test('fewer than four good questions before the compaction: it still compacts, a
   await until(() => x.logs.length > 0, 'a result line')
   await tick(200)
   expect(x.forks.length).toBe(2)
-  expect(x.logs).toEqual(['TIDEMARK: this compaction was not measured.'])
+  expect(x.logs).toEqual(['this compaction was not measured.'])
 })
 
 test('the result line comes after the note, and only once', async ($: any, on: any) => {
@@ -293,7 +293,7 @@ test('the result line comes after the note, and only once', async ($: any, on: a
   await until(() => x.logs.length > 0, 'the result line')
   await tick(150)
   expect(x.linesBeforeNote).toBe(0)
-  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+  expect(x.logs).toEqual(['kept 75 of 100. Put back 1 item.'])
 })
 
 test('nothing lost: one line, no note', async ($: any, on: any) => {
@@ -301,7 +301,7 @@ test('nothing lost: one line, no note', async ($: any, on: any) => {
   x.forks[await toQuiz($, x)].answer(answers())
   await until(() => x.logs.length > 0, 'the result line')
   await tick(150)
-  expect(x.logs).toEqual(['TIDEMARK: kept 100 of 100.'])
+  expect(x.logs).toEqual(['kept 100 of 100.'])
   expect(x.notes.length).toBe(0)
 })
 
@@ -311,7 +311,7 @@ test('a refused note: one line, and it never says "Put back"', async ($: any, on
   x.forks[await toQuiz($, x)].answer(answers(['p3']))
   await until(() => x.logs.length > 0, 'the result line')
   await tick(150)
-  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. The lost items could not be put back.'])
+  expect(x.logs).toEqual(['kept 75 of 100. The lost items could not be put back.'])
 })
 
 test('a disk error does not stop the note', async ($: any, on: any) => {
@@ -321,7 +321,7 @@ test('a disk error does not stop the note', async ($: any, on: any) => {
   await until(() => x.notes.length === 1, 'the note')
   await tick(150)
   expect(x.notes[0].includes('Full map')).toBe(false)
-  expect(x.logs[0]).toBe('TIDEMARK: kept 75 of 100. Put back 1 item.')
+  expect(x.logs[0]).toBe('kept 75 of 100. Put back 1 item.')
 })
 
 for (const late of ['good', 'unreadable', 'none'] as const) {
@@ -392,7 +392,7 @@ test('an audit that still misses something says what, once', async ($: any, on: 
   x.forks[audit].answer(only('p3', 'not known'))
   await until(() => x.logs.length > lines, 'the line')
   await tick(150)
-  expect(x.logs.slice(lines)).toEqual(['TIDEMARK: still missing: value-3.'])
+  expect(x.logs.slice(lines)).toEqual(['still missing: value-3.'])
 })
 
 test('a typed /compact during our own preparation: one compaction, measured after the next turn', async ($: any, on: any) => {
@@ -414,7 +414,7 @@ test('a typed /compact during our own preparation: one compaction, measured afte
   x.forks[2].answer(answers(['p3']))
   await until(() => x.notes.length === 1, 'the note')
   await tick(100)
-  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+  expect(x.logs).toEqual(['kept 75 of 100. Put back 1 item.'])
 })
 
 for (const late of ['good', 'none'] as const) {
@@ -450,14 +450,14 @@ test('the command gives exactly one line and does not log it too', async ($: any
 test('the status uses plain words per phase', async ($: any, on: any) => {
   const x = await start($, on)
   const ready = await $.command.run({ command: 'tidemark', args: '' })
-  expect(ready.text.startsWith('TIDEMARK: ready.')).toBe(true)
+  expect(ready.text.startsWith('ready.')).toBe(true)
   void now($)
   await until(() => x.forks.length === 1, 'the first fork')
   const preparing = await $.command.run({ command: 'tidemark', args: '' })
-  expect(preparing.text.startsWith('TIDEMARK: preparing.')).toBe(true)
+  expect(preparing.text.startsWith('preparing.')).toBe(true)
   await $.session.end({ reason: 'clear' })
   const again = await $.command.run({ command: 'tidemark', args: '' })
-  expect(again.text.startsWith('TIDEMARK: ready.')).toBe(true)
+  expect(again.text.startsWith('ready.')).toBe(true)
 })
 
 test('the status omits fill and score when they are not known', async ($: any, on: any) => {
@@ -474,7 +474,7 @@ test('the status after a finished cycle is "ready", and asks for a message only 
   x.forks[await toQuiz($, x)].answer(answers())
   await until(() => x.logs.length > 0, 'the result line')
   await tick(100)
-  expect(await status()).toContain('TIDEMARK: ready.')
+  expect(await status()).toContain('ready.')
   x.isSmall = false
   x.forks[await toQuiz($, x)].answer(answers(['p3']))
   await until(() => x.notes.length === 1, 'the note')
@@ -511,7 +511,7 @@ test('at 85% after a reply: a notice that counts down 20 seconds, then the whole
   expect(notice(x)).toBe('')
   x.forks[2].answer(answers(['p3']))
   await until(() => x.logs.length > 0, 'the result line')
-  expect(x.logs).toEqual(['TIDEMARK: kept 75 of 100. Put back 1 item.'])
+  expect(x.logs).toEqual(['kept 75 of 100. Put back 1 item.'])
 })
 
 test('below 80% nothing happens', async ($: any, on: any) => {
@@ -615,7 +615,7 @@ test('/tidemark off ends the wait, lasts into the next session, and /tidemark no
   x.tokens = 4250
   await turn($)
   await until(() => notice(x).includes('compacting in 15 s'), 'the countdown')
-  expect(await say('off')).toContain('TIDEMARK: off.')
+  expect(await say('off')).toContain('off.')
   await tick(700)
   expect(notice(x)).toBe('')
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })

@@ -43,7 +43,7 @@ $S say "PROMPT-ONE the goal is SHIP-THE-PLUGIN and next is WRITE-NOWTEST and the
 $S wait-log "PROMPT-ONE" || fail "prompt one run 0 never reached the API"
 sleep 2
 $S say "/tidemark now" || fail "tidemark now run 0"
-see "TIDEMARK: kept" || fail "no result line in run 0"
+see "tidemark: kept" || fail "no result line in run 0"
 sleep 1
 DATA="$(python3 -c "import json;print(json.load(open('$TIDEMARK_MANIFEST'))['cfg'])")/plugins/data/tidemark-inline"
 [ -n "$(find "$DATA" -name map.json)" ] || fail "run 0 saved no map, so it proves nothing"
@@ -105,7 +105,7 @@ sleep 2
 $S say "/tidemark now" || fail "tidemark now run 3"
 see "preparing to compact" || fail "no preparation in run 3"
 $S key Escape || fail "escape during preparation"
-see "TIDEMARK: cancelled." || fail "Esc did not cancel the preparation in run 3"
+see "tidemark: cancelled." || fail "Esc did not cancel the preparation in run 3"
 # A new conversation starts small. If its first request is huge, Claude Code
 # moves the compaction point up and nothing is due.
 $S set-tokens 20000 || fail "small run 3"

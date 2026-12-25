@@ -85,7 +85,7 @@ back. Asking about every entry, up to 12 (trial commit 8fd9d9a), on Sonnet 5.6:
 | Questions, model time, output tokens | 6.8, 9.8 s, 1,550 | 8.8, 11.4 s, 1,860 |
 | Not measured; maps needing a second try | 0 of 39; 0 | 1 of 35; 2 |
 
-The owner approved this change.
+This is now how TIDEMARK works.
 
 ## Problems the trials found
 

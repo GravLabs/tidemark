@@ -28,7 +28,7 @@ $S set-replies "$(replies 4000 0)" || fail "replies"
 $S say "/tidemark now" || fail "tidemark now"
 $S wait-kind fork || fail "no preparation"
 $S key Escape || fail "escape"
-see "TIDEMARK: cancelled." || fail "Esc did not cancel the preparation"
+see "tidemark: cancelled." || fail "Esc did not cancel the preparation"
 sleep 9
 [ "$(count summarize)" = 0 ] || fail "it compacted after Esc"
 # The log shows a request once it is answered: the map, and the baseline quiz

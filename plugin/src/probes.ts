@@ -3,7 +3,7 @@
 
 import type { Dropped, Entry, Kind, Parsed, Probe, RestoreMap } from './types'
 
-/** One question per map entry, up to this many (owner decision, 2026-12-24). */
+/** One question per map entry, up to this many. */
 const CAP = 12
 
 const KINDS: readonly Kind[] = ['goal', 'decision', 'ruled_out', 'next_step', 'reference', 'open_question']

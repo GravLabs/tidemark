@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Release gate: fails while usage recording defaults to on. Not part of
-# check.sh; it must pass before a public release (owner: off in the public
-# release, on for now).
+# Release gate: usage recording must be off by default, and the versions must agree.
+# Run it before every release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 manifest="plugin/.claude-plugin/plugin.json"
@@ -17,6 +16,9 @@ if [ "$default" != "False" ]; then
   echo "The public release must ship with usage recording off by default." >&2
   exit 1
 fi
+version=$(python3 -c "import json; print(json.load(open('$manifest'))['version'])")
+grep -q "PLUGIN_VERSION = '$version'" plugin/src/usage.ts || { echo "release-check: PLUGIN_VERSION is not $version." >&2; exit 1; }
+grep -q "^## $version, " CHANGELOG.md || { echo "release-check: CHANGELOG.md has no entry for $version." >&2; exit 1; }
 # The setting alone proves nothing; the tests show that off writes no file.
 ./check.sh >/dev/null || { echo "release-check: check.sh fails." >&2; exit 1; }
-echo "release-check: usage recording is off by default, and the tests pass."
+echo "release-check: version $version, usage recording off by default, and the tests pass."
