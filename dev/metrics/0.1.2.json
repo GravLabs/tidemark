@@ -1,11 +1,50 @@
 {
  "engines": {
+  "cloud": {
+   "large": {
+    "default": {
+     "after": 86,
+     "before": 100,
+     "final": 86,
+     "findings": 0,
+     "own": null,
+     "tokens": 939808,
+     "usd": 4.62
+    },
+    "tidemark": {
+     "after": 87,
+     "before": 100,
+     "final": 100,
+     "findings": 100,
+     "own": 100,
+     "tokens": 940082,
+     "usd": 5.05
+    }
+   },
+   "long": {
+    "default": 98,
+    "ours+T": 100
+   },
+   "model": "Sonnet 5.6",
+   "repair": {
+    "compactions": 16,
+    "measured": 100.0,
+    "normal": 100,
+    "off": 2.8,
+    "output": 1794.4,
+    "poor": 23,
+    "repaired": 96.2,
+    "requests": 4,
+    "seconds": 11.4
+   }
+  },
   "local": {
    "large": {
     "default": {
      "after": 75,
      "before": 94,
      "final": 75,
+     "findings": 0,
      "own": null,
      "tokens": 410138,
      "usd": null
@@ -14,6 +53,7 @@
      "after": 83,
      "before": 95,
      "final": 91,
+     "findings": 52,
      "own": 100,
      "tokens": 410270,
      "usd": null

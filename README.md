@@ -60,14 +60,16 @@ each in the new summary and puts back the ones that are missing.
 In our trials, the score was typically within 3 to 5 points of what the session really still knew. After deliberately
 poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 35B-A3B (8-bit, run locally).
 
-- Normal compactions lost almost nothing. The value is in noticing a bad one and repairing it.
+- **In a session of 940,000 tokens** on Sonnet 5.6, Claude Code alone kept 86 of 100 planted facts and nearly all of what the person
+  had said, but none of 40 small findings along the way. With TIDEMARK it kept all of them.
+- Normal compactions of shorter sessions lose almost nothing that was said. There the value is in noticing a bad one.
 - What the list leaves out cannot be noticed or put back.
-- The conversations were scripted. The method, all the numbers and their limits are in
-  [docs/trials.md](https://github.com/GravLabs/tidemark/blob/main/docs/trials.md).
+- The conversations were scripted, one run per number. Every release publishes the same [metrics](docs/metrics.md); the method and its
+  limits are in [docs/trials.md](https://github.com/GravLabs/tidemark/blob/main/docs/trials.md).
 
 ## Cost and privacy
 
-- **Cost:** each compaction adds a few requests to the model your session already uses. Two of them, or up to four when a
+- **Cost:** each compaction adds a few requests to the model your session already uses. Three of them, or up to five when a
   reply can't be used, read the whole conversation, mostly from the cache. They count against your plan or API bill.
 - **What is saved:** each compaction's map, questions, answers and score, in `~/.claude/plugins/data/tidemark-gravlabs`
   on your computer, never in your project. They hold details from your conversation. Claude Code's redaction hides

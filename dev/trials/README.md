@@ -39,6 +39,21 @@ python3 report.py r.jsonl                              # add --detail for every 
 `run.py` skips finished runs in the results file, so an interrupted run can be continued. Run `selfcheck.py` after any
 change to a scenario. Keep results files out of the repo; put conclusions in `docs/trials.md`.
 
+## Very large sessions
+
+`large.py` compacts sessions of up to about a million tokens, with and without TIDEMARK. `huge.py` writes them to disk in Claude
+Code's own format, and Claude Code resumes them, so the model reads them only for the compaction and the questions. They hold
+real code and test runs from public projects, and nobody's real session.
+
+```
+python3 large.py plan --engine cloud --size 780000                       # what it costs; Sonnet counts about 1.2 times that
+python3 large.py run --engine cloud --size 780000 --max-usd 15 --out r.jsonl
+python3 large.py report r.jsonl
+```
+
+A cloud run needs a limit. It does not start a session that could pass it, and a session stops itself when the cache does not
+work. `instructions.py` compares wordings of the compaction instructions. `../metrics/metrics.py` runs what every release publishes.
+
 ## Engines
 
 - `local`: a model on your own network, named in a settings file (see `run.py`).
