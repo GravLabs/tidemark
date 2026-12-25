@@ -36,6 +36,10 @@ some only for later, then `/tidemark now`, then "do the next step we agreed on".
 questions and lost nothing. The code written afterwards met all 12 separate checks. This shows that the whole path works in
 real use. It does not test the repair, because nothing was lost.
 
+**The same task with the automatic start** (commit 3016315, Sonnet 5.6, Claude Code 2.1.358, compaction point set to
+16,200 tokens). Nobody typed `/tidemark now`. At 80% the notice appeared, counted down 20 seconds, and the cycle ran:
+score 95, one item put back, and the audit after the next message passed. All 12 checks on the code passed again.
+
 ## The first version of the suite
 
 Nine conversations, three levels of summary, with and without about 80,000 to 110,000 tokens of logs read along the way.
