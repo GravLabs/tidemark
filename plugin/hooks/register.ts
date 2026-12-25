@@ -55,6 +55,8 @@ let lastQuiet = ''
 // first turn that follows, because a fork inside the hook sees the old
 // conversation.
 let inHook = false
+// The person's /tidemark now: 'asked' until its preparation starts, 'running' until that ends or is cancelled.
+let request: 'none' | 'asked' | 'running' = 'none'
 let loggedNoData = false
 
 // ---- small readers ----
@@ -112,14 +114,21 @@ function totalTokens(usage: any): number {
 async function run($: any, result: { state: InternalState; actions: Action[] }): Promise<void> {
   S = result.state
   for (const action of result.actions) {
-    if (action.type === 'prepare') await doPrepare($)
-    else if (action.type === 'cancelPrepare') {
+    if (action.type === 'prepare') {
+      if (request === 'asked') request = 'running'
+      await doPrepare($)
+    } else if (action.type === 'cancelPrepare') {
+      if (request === 'running') $.ui.log('TIDEMARK: cancelled.')
+      request = 'none'
       if (abort) abort.abort()
       abort = null
       cycleNo += 1
-    } else if (action.type === 'compact') await doCompact($)
-    else if (action.type === 'letRun') {
-      /* the compaction already under way continues; nothing to do */
+    } else if (action.type === 'compact') {
+      request = 'none'
+      await doCompact($)
+    } else if (action.type === 'letRun') {
+      // The compaction already under way continues.
+      request = 'none'
     } else if (action.type === 'quiz') {
       if (inHook) pendingQuiz = true
       else await doQuiz($)
@@ -211,8 +220,12 @@ async function doPrepare($: any): Promise<void> {
       abort?.abort()
       await finishPrepared($, my, false)
     }
-  })()
-  void watchDraft($, my)
+  })().catch(() => {
+    /* the session ended while this waited */
+  })
+  void watchDraft($, my).catch(() => {
+    /* the same */
+  })
 
   try {
     // The one retry serves both a reply that does not parse and a set that
@@ -290,6 +303,7 @@ async function doCompact($: any): Promise<void> {
     }
     await run($, step(S, { type: 'compacted', ok: !('skip' in result) }))
   } catch {
+    if (cycle !== mine) return
     await run($, step(S, { type: 'compacted', ok: false }))
   }
 }
@@ -314,10 +328,9 @@ async function doQuiz($: any): Promise<void> {
     }
     const answers = parseAnswers(reply.text, probes)
     if (!answers.ok) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
-    if (cycle !== mine) return
     const grades = await gradeAll($, probes, answers.value, signalOf(mine))
-    if (grades === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
     if (cycle !== mine) return
+    if (grades === null) return run($, step(S, { type: 'quizGraded', ok: false, lost: 0 }))
     mine.answers = answers.value
     mine.grades = grades
     mine.quizMs = (await $.clock.now()) - started
@@ -371,6 +384,7 @@ async function doRestore($: any): Promise<void> {
         data: { n: mine.n, lost: lost.map((g) => g.probe) },
       },
     })
+    if (cycle !== mine) return
     if ('deny' in result) {
       mine.restoreFailed = true
       // The person is told once, and never "Put back" when it did not happen.
@@ -381,6 +395,7 @@ async function doRestore($: any): Promise<void> {
     }
     await run($, step(S, { type: 'restoreAdded', ok: !('deny' in result) }))
   } catch {
+    if (cycle !== mine) return
     await run($, step(S, { type: 'restoreAdded', ok: false }))
   }
 }
@@ -408,6 +423,7 @@ async function doAudit($: any): Promise<void> {
     }
     await run($, step(S, { type: 'audited' }))
   } catch {
+    if (cycle !== mine) return
     await run($, step(S, { type: 'audited' }))
   }
 }
@@ -515,34 +531,26 @@ async function doRecord($: any): Promise<void> {
 // ---- the /tidemark command ----
 
 async function runNow($: any): Promise<void> {
-  // Send the current quiet state before manual, so a session that is already
-  // quiet does not wait for the next turn.
+  request = 'asked'
+  // Send the current quiet state first, so a session that is already quiet
+  // does not wait for the next turn.
   await feedQuiet($)
-  await run($, step(S, { type: 'manual' }))
-  if (S.phase === 'DUE' || S.phase === 'PREPARE') {
-    const deadline = Date.now() + 30000
-    let started = false
-    // Watch through the whole request: ask again only while nothing has
-    // started; once a preparation was cancelled, say so and stop.
-    while (Date.now() < deadline && S.phase !== 'WATCH' && S.phase !== 'COOL') {
-      if (S.phase === 'PREPARE') started = true
-      if (S.phase === 'DUE') {
-        if (started) {
-          $.ui.log('TIDEMARK: cancelled.')
-          break
-        }
-        const q = await quietOf($)
-        await feedQuiet($)
-        if (S.phase === 'DUE' && q.idle && q.draftEmpty) await run($, step(S, { type: 'manual' }))
-      }
-      await $.clock.sleep(300)
-    }
-  }
-  if (S.phase === 'DUE') {
+  if (request === 'asked') await run($, step(S, { type: 'manual' }))
+  // run() returns only when the preparation is over, so whether it started is
+  // kept in `request`, not read from the phase: a cancelled run must not
+  // start again by itself.
+  const deadline = Date.now() + 30000
+  while (request === 'asked' && S.phase === 'DUE' && Date.now() < deadline) {
+    await $.clock.sleep(300)
+    await feedQuiet($)
     const q = await quietOf($)
-    const reason = !q.idle ? 'the session is busy' : !q.draftEmpty ? 'the prompt box is not empty' : 'a cycle is still finishing'
-    $.ui.log('TIDEMARK: not started: ' + reason + '.')
+    if (request === 'asked' && S.phase === 'DUE' && q.idle && q.draftEmpty) await run($, step(S, { type: 'manual' }))
   }
+  if (request !== 'asked') return
+  request = 'none'
+  const q = await quietOf($)
+  const reason = !q.idle ? 'the session is busy' : !q.draftEmpty ? 'the prompt box is not empty' : 'a cycle is still finishing'
+  $.ui.log('TIDEMARK: not started: ' + reason + '.')
 }
 
 async function afterTurn($: any, e: any): Promise<void> {
@@ -668,6 +676,7 @@ export const register: Register = (on, options: any) => {
     S = initialState()
     cycle = null
     pendingQuiz = false
+    request = 'none'
     lastQuiet = ''
     return next(e)
   })
@@ -686,6 +695,7 @@ export const register: Register = (on, options: any) => {
     S = initialState()
     cycle = null
     pendingQuiz = false
+    request = 'none'
     lastQuiet = ''
     return next(e)
   })

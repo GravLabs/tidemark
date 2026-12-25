@@ -1,0 +1,232 @@
+import { expect, test } from 'claude-code/testing'
+
+// The whole /tidemark now path against a scripted engine. Every model reply
+// can be held and released at a chosen moment, so timing bugs show without
+// sleeping and hoping.
+
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms))
+const PROBES = ['goal', 'next_step', 'decision', 'reference'].map((kind, i) => ({
+  id: 'p' + (i + 1), entry: 'e' + (i + 1), kind, grade: kind === 'goal' ? 'model' : 'exact', question: 'Question ' + (i + 1) + '?', expected: 'value-' + (i + 1),
+}))
+const MAP = JSON.stringify({ entries: PROBES.map((p) => ({ id: p.entry, kind: p.kind, text: 'entry ' + p.expected })), probes: PROBES })
+const answers = (wrong: string[] = []) =>
+  JSON.stringify({ answers: PROBES.map((p) => ({ id: p.id, answer: wrong.includes(p.id) ? 'not known' : p.expected })) })
+
+const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
+
+type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
+
+function engine(on: any) {
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, isSmall: false, draft: '', failCompact: false, graders: null as null | ((text: string | null) => void)[] }
+  const val = (value: unknown) => ({ value })
+  on('command.register', () => val({ command: 'tidemark' }))
+  on('session.start', () => ({ cwd: '/p' }))
+  on('ui.log', (_: any, e: any) => { x.logs.push(e.text); return val(undefined) })
+  // Long waits (the 90-second limit) never end here; short ones are real but brief.
+  on('clock.sleep', async (_: any, e: any) => { await (e.ms > 20000 ? new Promise(() => {}) : tick(Math.min(e.ms, 15))); return val(undefined) })
+  on('clock.now', () => val(Date.now()))
+  on('session.info', () => val({ state: { status: 'idle' } }))
+  on('prompt.read', () => val({ text: x.draft, cursor: 0 }))
+  on('session.usage', () => val({ context: { tokens: 1000, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
+  on('session.messages', () => val([{ role: 'user', content: PROBES.map((p) => p.expected).join(' ') }]))
+  on('session.model', () => val('m'))
+  // The grader answers at once, unless a test holds it; null makes the call reject.
+  on('model.complete', async () => {
+    const text = x.graders === null ? GRADED : await new Promise<string | null>((resolve) => x.graders!.push(resolve))
+    if (text === null) throw new Error('grader gone')
+    return { value: { isAnswered: true, text, model: 'm', usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+  })
+  on('session.version', () => val({ version: '0' }))
+  on('session.root', () => val('/p'))
+  on('session.id', () => val('s'))
+  on('session.redact', (_: any, e: any) => val(e.text ?? e))
+  on('process.hookEnv', () => val({ CLAUDE_PLUGIN_DATA: '/data' }))
+  on('fs.write', (_: any, e: any) => { x.writes.push(e.path); return val(undefined) })
+  on('fs.read', () => { throw new Error('missing') })
+  on('session.stop', () => ({ isTurnRunning: false }))
+  on('session.end', () => { x.isSmall = false; return { sessionId: 's' } })
+  on('session.append', async (_: any, e: any, next: any) => {
+    x.notes.push(e.message.content[0].text)
+    return next(e)
+  })
+  on('session.compact', () => {
+    x.compactions += 1
+    if (x.failCompact) throw new Error('a turn is running')
+    x.isSmall = true
+    return { messages: [{ role: 'user', text: 'a summary', toolUses: [] }], tokensBefore: 1000, tokensAfter: 100 }
+  })
+  on('model.fork', (_: any, e: any) => new Promise((resolve, reject) => {
+    const usage = (n: number) => ({ input_tokens: n, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
+    x.forks.push({
+      prompt: e.prompt, signal: '',
+      answer: (text) => resolve({ value: { isAnswered: true, text, model: 'm', usage: usage(x.isSmall ? 200 : 1000) } }),
+      none: () => resolve({ value: { isAnswered: false, reason: 'aborted', usage: usage(0) } }),
+      fail: () => reject(new Error('aborted')),
+    })
+  }))
+  return x
+}
+
+async function until(what: () => boolean, name: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (what()) return
+    await tick(20)
+  }
+  throw new Error('never happened: ' + name)
+}
+
+async function start($: any, on: any) {
+  const x = engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  return x
+}
+
+const now = ($: any) => $.command.run({ command: 'tidemark', args: 'now' })
+
+/** Play a cycle up to its quiz; the quiz reply is held. Returns the quiz's index. */
+async function toQuiz($: any, x: ReturnType<typeof engine>): Promise<number> {
+  const first = x.forks.length
+  await now($)
+  await until(() => x.forks.length > first, 'the map request')
+  x.forks[first].answer(MAP)
+  await until(() => x.forks.length > first + 1, 'the baseline quiz')
+  x.forks[first + 1].answer(answers())
+  await until(() => x.forks.length > first + 2, 'the quiz')
+  return first + 2
+}
+
+test('a full cycle: one compaction, one result line, one note with only the lost item', async ($: any, on: any) => {
+  const x = await start($, on)
+  const quiz = await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+  x.forks[quiz].answer(answers(['p3']))
+  await until(() => x.notes.length === 1, 'the note')
+  expect(x.notes[0]).toContain('value-3')
+  expect(x.notes[0].includes('value-1')).toBe(false)
+  await tick(100)
+  expect(x.logs.filter((l) => l.includes('kept 75 of 100')).length).toBe(1)
+})
+
+for (const how of ['none', 'fail', 'answer'] as const) {
+  test('Esc during preparation: cancelled once, nothing starts again (' + how + ')', async ($: any, on: any) => {
+    const x = await start($, on)
+    await now($)
+    await until(() => x.forks.length === 1, 'the map request')
+    await $.session.stop({ isTurnRunning: false })
+    x.forks[0][how](MAP)
+    await tick(700)
+    expect(x.forks.length).toBe(1)
+    expect(x.compactions).toBe(0)
+    expect(x.logs.filter((l) => l.includes('cancelled')).length).toBe(1)
+    expect(x.logs.length).toBe(1)
+  })
+}
+
+test('after a cancel, asking again works', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.stop({ isTurnRunning: false })
+  x.forks[0].none()
+  await tick(100)
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+test('a draft typed during preparation stops it, and clearing the draft does not restart it', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.draft = 'my own words'
+  await until(() => x.logs.some((l) => l.includes('cancelled')), 'the cancel')
+  x.forks[0].answer(MAP)
+  x.draft = ''
+  await tick(700)
+  expect(x.forks.length).toBe(1)
+  expect(x.compactions).toBe(0)
+})
+
+test('with a draft in the box it waits, then starts once the box is empty', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.draft = 'typing'
+  await now($)
+  await tick(200)
+  expect(x.forks.length).toBe(0)
+  x.draft = ''
+  await until(() => x.forks.length === 1, 'the map request')
+})
+
+test('/clear during preparation: a late reply writes and says nothing, and the next run works', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  await $.session.end({ reason: 'clear' })
+  x.forks[0].answer(MAP)
+  await tick(300)
+  expect(x.forks.length).toBe(1)
+  expect(x.writes.length).toBe(0)
+  expect(x.logs.filter((l) => l.includes('kept')).length).toBe(0)
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+for (const late of ['good', 'unreadable', 'none', 'fail'] as const) {
+  test('a quiz reply from before /clear leaves the next cycle alone (' + late + ')', async ($: any, on: any) => {
+    const x = await start($, on)
+    const old = await toQuiz($, x)
+    await $.session.end({ reason: 'clear' })
+    const quiz = await toQuiz($, x)
+    const lines = x.logs.length
+    if (late === 'good') x.forks[old].answer(answers())
+    if (late === 'unreadable') x.forks[old].answer('no json here')
+    if (late === 'none') x.forks[old].none()
+    if (late === 'fail') x.forks[old].fail()
+    await tick(200)
+    expect(x.logs.length).toBe(lines)
+    x.forks[quiz].answer(answers(['p2']))
+    await until(() => x.notes.length === 1, 'the note of the new cycle')
+    expect(x.logs.filter((l) => l.includes('kept 75 of 100')).length).toBe(1)
+  })
+}
+
+test('a compaction that fails is not a dead end', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.failCompact = true
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1].answer(answers())
+  await until(() => x.compactions === 1, 'the compaction')
+  await tick(200)
+  x.failCompact = false
+  x.compactions = 0
+  await toQuiz($, x)
+  expect(x.compactions).toBe(1)
+})
+
+for (const late of ['good', 'unreadable', 'rejected'] as const) {
+  test('a grader reply from before /clear leaves the next cycle alone (' + late + ')', async ($: any, on: any) => {
+    const x = await start($, on)
+    const old = await toQuiz($, x)
+    const graders: ((text: string | null) => void)[] = []
+    x.graders = graders
+    x.forks[old].answer(answers())
+    await until(() => graders.length === 1, 'the old grader request')
+    x.graders = null
+    await $.session.end({ reason: 'clear' })
+    const quiz = await toQuiz($, x)
+    const lines = x.logs.length
+    // The retry after an unreadable reply is unreadable too.
+    x.graders = graders
+    graders[0](late === 'good' ? GRADED : late === 'unreadable' ? 'no json here' : null)
+    await tick(60)
+    graders.slice(1).forEach((g) => g(late === 'rejected' ? null : 'no json here'))
+    await tick(150)
+    x.graders = null
+    expect(x.logs.length).toBe(lines)
+    x.forks[quiz].answer(answers(['p2']))
+    await until(() => x.notes.length === 1, 'the note of the new cycle')
+    expect(x.logs.filter((l) => l.includes('kept 75 of 100')).length).toBe(1)
+  })
+}
