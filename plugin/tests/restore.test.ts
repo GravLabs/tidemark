@@ -53,8 +53,8 @@ test('gapNote lists unchecked entries under their own line when something was lo
 
 test('restoreDeniedLine names the score and the failed put-back, never "Put back"', () => {
   const score: Score = { score: 75, correct: 3, partial: 0, wrong: 1, missed: 0 }
-  expect(restoreDeniedLine(score)).toBe('TIDEMARK: kept 75 of 100. The lost items could not be put back.')
-  expect(restoreDeniedLine(null)).toBe('TIDEMARK: this compaction was not measured.')
+  expect(restoreDeniedLine(score)).toBe('kept 75 of 100. The lost items could not be put back.')
+  expect(restoreDeniedLine(null)).toBe('this compaction was not measured.')
 })
 
 test('gapNote carries the pointer when the entry has one', () => {
@@ -66,15 +66,15 @@ test('gapNote carries the pointer when the entry has one', () => {
 
 test('finalLine says the score and what was put back', () => {
   const score: Score = { score: 88, correct: 4, partial: 0, wrong: 1, missed: 0 }
-  expect(finalLine(score, 1)).toBe('TIDEMARK: kept 88 of 100. Put back 1 item.')
-  expect(finalLine(score, 2)).toBe('TIDEMARK: kept 88 of 100. Put back 2 items.')
-  expect(finalLine(score, 0)).toBe('TIDEMARK: kept 88 of 100.')
+  expect(finalLine(score, 1)).toBe('kept 88 of 100. Put back 1 item.')
+  expect(finalLine(score, 2)).toBe('kept 88 of 100. Put back 2 items.')
+  expect(finalLine(score, 0)).toBe('kept 88 of 100.')
 })
 
 test('finalLine says plainly when the cycle was not measured', () => {
-  expect(finalLine(null, 0)).toBe('TIDEMARK: this compaction was not measured.')
+  expect(finalLine(null, 0)).toBe('this compaction was not measured.')
   expect(finalLine({ score: null, correct: 0, partial: 0, wrong: 0, missed: 0 }, 0)).toBe(
-    'TIDEMARK: this compaction was not measured.',
+    'this compaction was not measured.',
   )
 })
 

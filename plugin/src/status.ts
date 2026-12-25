@@ -10,7 +10,7 @@ export function statusLine(phase: string, fill: number | null, score: number | n
     AUDIT: 'will recheck after your next message',
     COOL: 'ready',
   }
-  const parts = ['TIDEMARK: ' + (waiting ? 'about to compact' : (words[phase] ?? phase)) + '.']
+  const parts = [(waiting ? 'about to compact' : (words[phase] ?? phase)) + '.']
   if (!auto) parts.push('Automatic starts are off; /tidemark on turns them on.')
   if (fill !== null) parts.push('Context is ' + Math.round(fill) + '% of the way to automatic compaction.')
   if (score !== null) parts.push('Last score: ' + score + ' of 100.')

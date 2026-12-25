@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Every session test, one after the other. The argument is the Claude Code to
+# test; without one, the pinned release. A failed test gets one more try, which
+# is reported, because these depend on timing. Exits 1 if any fails twice.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+[ -n "${1:-}" ] && { TIDEMARK_CLAUDE="$(readlink -f "$1")"; export TIDEMARK_CLAUDE; }
+bad=0
+LOG="$(mktemp)"
+trap 'rm -f "$LOG"' EXIT
+for t in selftest nowtest gaptest lifecycletest esctest pointtest autotest usagetest recordtest; do
+  for try in 1 2; do
+    if "$HERE/$t" >"$LOG" 2>&1; then echo "$t: PASS$([ $try = 2 ] && echo ' on the second try')"; continue 2; fi
+    echo "$t: failed (try $try)"
+    tail -25 "$LOG"
+  done
+  bad=1
+done
+exit $bad

@@ -243,8 +243,8 @@ async function run($: any, result: { state: InternalState; actions: Action[] }):
     } else if (action.type === 'cancelPrepare') {
       $.ui.status(undefined)
       // The person who asked gets a lasting line; one who did not, a brief one.
-      if (request === 'running') $.ui.log('TIDEMARK: cancelled.')
-      else $.ui.toast('TIDEMARK: cancelled.')
+      if (request === 'running') $.ui.log('cancelled.')
+      else $.ui.toast('cancelled.')
       // A stopped preparation is recorded too: how often, and how.
       recordPrepare($, cycle, false, prepareCancelBy, await $.clock.now())
       prepareCancelBy = 'unknown'
@@ -710,7 +710,7 @@ async function doAudit($: any): Promise<void> {
       const names = mine.audit.missing
         .map((id) => plain(mine.map?.probes.find((p) => p.id === id)?.expected ?? id, 80))
         .join(', ')
-      $.ui.log('TIDEMARK: still missing: ' + names + '.')
+      $.ui.log('still missing: ' + names + '.')
     }
     await run($, step(S, { type: 'audited' }))
   } catch {
@@ -774,7 +774,7 @@ async function doRecord($: any): Promise<void> {
     if (dataDir === null) {
       if (!loggedNoData) {
         loggedNoData = true
-        $.ui.log('TIDEMARK: no plugin data folder; nothing was saved.')
+        $.ui.log('no plugin data folder; nothing was saved.')
       }
       lastScore = null
       return
@@ -885,7 +885,7 @@ async function runNow($: any): Promise<void> {
   request = 'none'
   const q = await quietOf($)
   const reason = !q.idle ? 'the session is busy' : !q.draftEmpty ? 'the prompt box is not empty' : 'a cycle is still finishing'
-  $.ui.log('TIDEMARK: not started: ' + reason + '.')
+  $.ui.log('not started: ' + reason + '.')
 }
 
 async function afterTurn($: any, e: any): Promise<void> {
@@ -903,7 +903,7 @@ async function afterTurn($: any, e: any): Promise<void> {
       await doQuiz($)
     }
   } catch (err) {
-    $.ui.log('TIDEMARK: ' + String(err))
+    $.ui.log('something went wrong: ' + String(err))
   }
 }
 
@@ -1022,9 +1022,9 @@ export const register: Register = (on, options: any) => {
     const args = String(e.args ?? '').trim()
     if (args === 'now') {
       void $.clock.sleep(500).then(() =>
-        runNow($).catch((err: unknown) => $.ui.log('TIDEMARK: ' + String(err))),
+        runNow($).catch((err: unknown) => $.ui.log('something went wrong: ' + String(err))),
       )
-      return { text: 'TIDEMARK: preparing…' }
+      return { text: 'preparing…' }
     }
     if (args === 'on' || args === 'off') {
       autoOn = args === 'on'
@@ -1040,8 +1040,8 @@ export const register: Register = (on, options: any) => {
       return {
         text:
           (autoOn
-            ? 'TIDEMARK: on. It compacts by itself at a quiet moment when the context fills up.'
-            : 'TIDEMARK: off. It does nothing by itself; /tidemark now still works.') + (kept ? '' : ' Only for this session: the setting could not be saved.'),
+            ? 'on. It compacts by itself at a quiet moment when the context fills up.'
+            : 'off. It does nothing by itself; /tidemark now still works.') + (kept ? '' : ' Only for this session: the setting could not be saved.'),
       }
     }
     if (args === 'usage' || args === 'usage on' || args === 'usage off') {
@@ -1056,7 +1056,7 @@ export const register: Register = (on, options: any) => {
         }
         return {
           text:
-            'TIDEMARK: usage logging ' + sub + '.' +
+            'usage logging ' + sub + '.' +
             (kept ? '' : ' Only for this session: the setting could not be saved.'),
         }
       }
@@ -1090,7 +1090,7 @@ export const register: Register = (on, options: any) => {
       }
       return {
         text:
-          'TIDEMARK: usage logging ' + (usageOn ? 'on' : 'off') + '. Files: ' + (path ?? 'no plugin data folder') + '.\n' +
+          'usage logging ' + (usageOn ? 'on' : 'off') + '. Files: ' + (path ?? 'no plugin data folder') + '.\n' +
           cycles + (cycles === 1 ? ' cycle' : ' cycles') + ' recorded this session.\n' +
           scoreLineText + '. Last event: ' + lastEvent + '.',
       }

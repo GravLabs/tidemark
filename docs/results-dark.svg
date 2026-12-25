@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 292" width="760" height="292" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">What the session still knew after a compaction, before and after TIDEMARK put lost items back</title>
+<desc id="d">Sonnet 5.6, brief summary: 92 before, 95 after. Sonnet 5.6, poor summary: 23 before, 97 after. Local model, brief summary: 84 before, 93 after. Local model, poor summary: 50 before, 95 after.</desc>
+<rect width="760" height="292" rx="6" fill="#1a1a19"/>
+<text x="24" y="32" font-size="16" font-weight="600" fill="#ffffff">What the session still knew, out of 100</text>
+<circle cx="30" cy="56" r="5" fill="#898781"/><text x="42" y="60" font-size="13" fill="#c3c2b7">after the compaction</text>
+<circle cx="190" cy="56" r="5" fill="#3987e5"/><text x="202" y="60" font-size="13" fill="#c3c2b7">after TIDEMARK put lost items back</text>
+<line x1="250.0" x2="250.0" y1="82" y2="256" stroke="#2c2c2a"/><text x="250.0" y="276" font-size="12" text-anchor="middle" fill="#c3c2b7">0</text>
+<line x1="365.0" x2="365.0" y1="82" y2="256" stroke="#2c2c2a"/><text x="365.0" y="276" font-size="12" text-anchor="middle" fill="#c3c2b7">25</text>
+<line x1="480.0" x2="480.0" y1="82" y2="256" stroke="#2c2c2a"/><text x="480.0" y="276" font-size="12" text-anchor="middle" fill="#c3c2b7">50</text>
+<line x1="595.0" x2="595.0" y1="82" y2="256" stroke="#2c2c2a"/><text x="595.0" y="276" font-size="12" text-anchor="middle" fill="#c3c2b7">75</text>
+<line x1="710.0" x2="710.0" y1="82" y2="256" stroke="#2c2c2a"/><text x="710.0" y="276" font-size="12" text-anchor="middle" fill="#c3c2b7">100</text>
+<text x="24" y="108" font-size="13" font-weight="600" fill="#ffffff">Sonnet 5.6</text>
+<text x="130" y="108" font-size="13" fill="#c3c2b7">Brief summary</text><line x1="673.2" x2="687.0" y1="104" y2="104" stroke="#3987e5" stroke-width="2" opacity=".55"/>
+<circle cx="673.2" cy="104" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
+<circle cx="687.0" cy="104" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<text x="661.2" y="108" font-size="13" text-anchor="end" fill="#ffffff">92</text><text x="699.0" y="108" font-size="13" font-weight="600" fill="#ffffff">95</text>
+<text x="130" y="148" font-size="13" fill="#c3c2b7">Poor summary</text><line x1="355.8" x2="696.2" y1="144" y2="144" stroke="#3987e5" stroke-width="2" opacity=".55"/>
+<circle cx="355.8" cy="144" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
+<circle cx="696.2" cy="144" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<text x="343.8" y="148" font-size="13" text-anchor="end" fill="#ffffff">23</text><text x="708.2" y="148" font-size="13" font-weight="600" fill="#ffffff">97</text>
+<text x="24" y="196" font-size="13" font-weight="600" fill="#ffffff">Local model</text>
+<text x="130" y="196" font-size="13" fill="#c3c2b7">Brief summary</text><line x1="636.4" x2="677.8" y1="192" y2="192" stroke="#3987e5" stroke-width="2" opacity=".55"/>
+<circle cx="636.4" cy="192" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
+<circle cx="677.8" cy="192" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<text x="624.4" y="196" font-size="13" text-anchor="end" fill="#ffffff">84</text><text x="689.8" y="196" font-size="13" font-weight="600" fill="#ffffff">93</text>
+<text x="130" y="236" font-size="13" fill="#c3c2b7">Poor summary</text><line x1="480.0" x2="687.0" y1="232" y2="232" stroke="#3987e5" stroke-width="2" opacity=".55"/>
+<circle cx="480.0" cy="232" r="6" fill="#898781" stroke="#1a1a19" stroke-width="2"/>
+<circle cx="687.0" cy="232" r="6" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<text x="468.0" y="236" font-size="13" text-anchor="end" fill="#ffffff">50</text><text x="699.0" y="236" font-size="13" font-weight="600" fill="#ffffff">95</text>
+</svg>

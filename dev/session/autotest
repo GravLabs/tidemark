@@ -61,7 +61,7 @@ echo "autotest Esc: PASS"
 
 # 3. Off, another reply, on, and this time nobody stops it.
 $S say "/tidemark off" || fail "off"
-see "TIDEMARK: off." || fail "no answer to off"
+see "tidemark: off." || fail "no answer to off"
 $S say "PROMPT-THREE more" || fail "prompt three"
 $S wait-log "PROMPT-THREE" >/dev/null || fail "prompt three never reached the API"
 sleep 10
@@ -73,7 +73,7 @@ $S say "/tidemark on" || fail "on"
 see "compacting in" || fail "no wait after on"
 $S set-tokens 9000 || fail "small again"
 see "preparing to compact" 60 || fail "it never started"
-see "TIDEMARK: kept" 100 || fail "no result line"
+see "tidemark: kept" 100 || fail "no result line"
 [ "$(count summarize)" = 1 ] || fail "want one compaction, saw $(count summarize)"
 $S show 40 | grep -qE "compacting in|preparing to compact" && fail "the notice stayed on screen"
 $S say "PROMPT-FOUR after" || fail "prompt four"
@@ -92,7 +92,7 @@ for _ in $(seq 100); do [ "$(count summarize)" = 2 ] && break; sleep 0.2; done
 [ "$(count summarize)" = 2 ] || fail "the typed /compact did not run"
 gone "compacting in" || fail "the notice stayed after /compact"
 $S say "PROMPT-SIX after it" || fail "prompt six"
-for _ in $(seq 100); do [ "$($S show 60 | grep -c "TIDEMARK: kept")" -ge 1 ] && $S show 12 | grep -q "TIDEMARK: kept" && break; sleep 0.2; done
-$S show 12 | grep -q "TIDEMARK: kept" || fail "no result line for the typed /compact"
+for _ in $(seq 100); do [ "$($S show 60 | grep -c "tidemark: kept")" -ge 1 ] && $S show 12 | grep -q "tidemark: kept" && break; sleep 0.2; done
+$S show 12 | grep -q "tidemark: kept" || fail "no result line for the typed /compact"
 [ "$(count summarize)" = 2 ] || fail "want two compactions in all, saw $(count summarize)"
 echo "autotest: PASS"
