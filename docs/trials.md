@@ -10,7 +10,7 @@ Commit 82c460c: one question per map entry, up to 12, and every fix so far. 35 s
 with three levels of summary, and eight long ones with about 80,000 tokens of logs (brief and poor summaries). The table
 leaves out `little-to-lose` (3 sessions): it has one planted fact, so its truth is only ever 0 or 100.
 
-| | Sonnet 5.6 | Local (Qwen4, 8-bit) |
+| | Sonnet 5.6 | Local (Qwen4 35B-A3B, 8-bit) |
 | --- | --- | --- |
 | Measured | 35 of 35 | 35 of 35 |
 | Normal summary: plugin's score, truth | 100, 100 | 99, 100 |
@@ -45,7 +45,7 @@ score 95, one item put back, and the audit after the next message passed. All 12
 Nine conversations, three levels of summary, with and without about 80,000 to 110,000 tokens of logs read along the way.
 Up to 8 questions per compaction (commit 7a07998).
 
-| | Sonnet 5.6 | Local (Qwen4, 8-bit) |
+| | Sonnet 5.6 | Local (Qwen4 35B-A3B, 8-bit) |
 | --- | --- | --- |
 | Measured / all compactions | 39 / 39 | 51 / 66 |
 | Normal summary: plugin's score, truth | 99, 100 | 97, 100 |
