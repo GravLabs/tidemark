@@ -8,6 +8,7 @@ import type { Action, Grade, Probe, RestoreMap } from '../src/types'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline, isStaleQuiz } from '../src/grade'
 import { gapNote, finalLine, auditOutcome, restoreDeniedLine } from '../src/restore'
+import { statusLine } from '../src/status'
 import { recordDir, recordFiles, scoreLine } from '../src/store'
 import type { Receipt } from '../src/store'
 
@@ -60,6 +61,7 @@ let request: 'none' | 'asked' | 'running' = 'none'
 let loggedNoData = false
 
 // ---- small readers ----
+
 
 async function fillOf($: any): Promise<number | null> {
   try {
@@ -615,11 +617,8 @@ export const register: Register = (on, options: any) => {
       )
       return { text: 'TIDEMARK: preparing…' }
     }
-    const score = lastScore === null ? 'no measured compaction yet' : 'last score ' + lastScore
     const fill = await fillOf($)
-    const text = 'TIDEMARK: ' + S.phase + ', fill ' + (fill === null ? 'unknown' : Math.round(fill) + '%') + ', ' + score
-    $.ui.log(text)
-    return { text }
+    return { text: statusLine(S.phase, fill, lastScore) }
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {

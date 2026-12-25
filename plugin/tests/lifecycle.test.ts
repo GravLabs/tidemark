@@ -17,7 +17,7 @@ const GRADED = JSON.stringify({ grades: [{ id: 'p1', verdict: 'correct' }] })
 type Held = { prompt: string; signal: string; answer: (text: string) => void; none: () => void; fail: () => void }
 
 function engine(on: any) {
-  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, append: 'ok' as 'ok' | 'deny' | 'fail', badDisk: false, graders: null as null | ((text: string | null) => void)[] }
+  const x = { forks: [] as Held[], logs: [] as string[], notes: [] as string[], writes: [] as string[], compactions: 0, linesBeforeNote: -1, isSmall: false, draft: '', failCompact: false, noUsage: false, append: 'ok' as 'ok' | 'deny' | 'fail', badDisk: false, graders: null as null | ((text: string | null) => void)[] }
   const val = (value: unknown) => ({ value })
   on('command.register', () => val({ command: 'tidemark' }))
   on('session.start', () => ({ cwd: '/p' }))
@@ -27,7 +27,7 @@ function engine(on: any) {
   on('clock.now', () => val(Date.now()))
   on('session.info', () => val({ state: { status: 'idle' } }))
   on('prompt.read', () => val({ text: x.draft, cursor: 0 }))
-  on('session.usage', () => val({ context: { tokens: 1000, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
+  on('session.usage', () => val(x.noUsage ? { context: { tokens: null, breakdown: { autoCompactThreshold: null } } } : { context: { tokens: 1000, window: 10000, breakdown: { autoCompactThreshold: 5000 } } }))
   on('session.messages', () => val([{ role: 'user', content: PROBES.map((p) => p.expected).join(' ') }]))
   on('session.model', () => val('m'))
   // The grader answers at once, unless a test holds it; null makes the call reject.
@@ -408,3 +408,31 @@ for (const late of ['good', 'none'] as const) {
     await until(() => x.logs.some((l) => l.includes('kept 100 of 100')), 'the new result line')
   })
 }
+
+test('the command gives exactly one line and does not log it too', async ($: any, on: any) => {
+  const x = await start($, on)
+  const r = await $.command.run({ command: 'tidemark', args: '' })
+  expect(r.text.split('\n').length).toBe(1)
+  expect(x.logs.some((l) => l === r.text)).toBe(false)
+})
+
+test('the status uses plain words per phase', async ($: any, on: any) => {
+  const x = await start($, on)
+  const ready = await $.command.run({ command: 'tidemark', args: '' })
+  expect(ready.text.startsWith('TIDEMARK: ready.')).toBe(true)
+  void now($)
+  await until(() => x.forks.length === 1, 'the first fork')
+  const preparing = await $.command.run({ command: 'tidemark', args: '' })
+  expect(preparing.text.startsWith('TIDEMARK: preparing.')).toBe(true)
+  await $.session.end({ reason: 'clear' })
+  const again = await $.command.run({ command: 'tidemark', args: '' })
+  expect(again.text.startsWith('TIDEMARK: ready.')).toBe(true)
+})
+
+test('the status omits fill and score when they are not known', async ($: any, on: any) => {
+  const x = await start($, on)
+  x.noUsage = true
+  const r = await $.command.run({ command: 'tidemark', args: '' })
+  expect(r.text).not.toContain('Context is')
+  expect(r.text).not.toContain('Last score')
+})
