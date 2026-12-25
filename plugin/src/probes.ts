@@ -2,6 +2,7 @@
 // no I/O. See docs/design.md, "Map and probe format".
 
 import { DropReason, GradeBy, Kind, type Dropped, type Entry, type Parsed, type Probe, type RestoreMap } from './types'
+import { parseFindings } from './findings'
 
 /** One question per map entry, up to this many. */
 const CAP = 12
@@ -122,40 +123,20 @@ export function parseMap(text: string): Parsed<RestoreMap> {
   if (!Array.isArray(parsed.entries)) return { ok: false, error: 'entries must be an array' }
   if (!Array.isArray(parsed.probes)) return { ok: false, error: 'probes must be an array' }
 
-  const entries: Entry[] = []
-  const seenEntries = new Set<string>()
-  for (let i = 0; i < parsed.entries.length; i++) {
-    const result = parseEntry(parsed.entries[i], i)
-    if (!result.ok) return result
-    if (seenEntries.has(result.value.id)) {
-      return { ok: false, error: `duplicate entry id "${result.value.id}"` }
-    }
-    seenEntries.add(result.value.id)
-    entries.push(result.value)
+  // A bad line costs that line, not the whole map.
+  const read = { entries: parsed.entries.map(parseEntry), probes: parsed.probes.map(parseProbe) }
+  const entries = new Map<string, Entry>()
+  for (const value of read.entries) {
+    if (value.ok && !entries.has(value.value.id)) entries.set(value.value.id, value.value)
   }
-
-  const probes: Probe[] = []
-  const seenProbes = new Set<string>()
-  const entryKinds = new Map(entries.map((e) => [e.id, e.kind]))
-  for (let i = 0; i < parsed.probes.length; i++) {
-    const result = parseProbe(parsed.probes[i], i)
-    if (!result.ok) return result
-    const probe = result.value
-    if (seenProbes.has(probe.id)) return { ok: false, error: `duplicate probe id "${probe.id}"` }
-    seenProbes.add(probe.id)
-    if (!seenEntries.has(probe.entry)) {
-      return { ok: false, error: `probe "${probe.id}" names missing entry "${probe.entry}"` }
-    }
-    if (probe.kind !== entryKinds.get(probe.entry)) {
-      return {
-        ok: false,
-        error: `probe "${probe.id}" has kind "${probe.kind}" but entry "${probe.entry}" has kind "${entryKinds.get(probe.entry)}"`,
-      }
-    }
-    probes.push(probe)
+  const probes = new Map<string, Probe>()
+  for (const value of read.probes) {
+    if (!value.ok || probes.has(value.value.id) || entries.get(value.value.entry)?.kind !== value.value.kind) continue
+    probes.set(value.value.id, value.value)
   }
-
-  return { ok: true, value: { entries, probes } }
+  const problem = [...read.entries, ...read.probes].find((v) => !v.ok)
+  if (parsed.entries.length > 0 && entries.size === 0) return { ok: false, error: problem && !problem.ok ? problem.error : 'no usable entry' }
+  return { ok: true, value: { entries: [...entries.values()], probes: [...probes.values()], findings: parseFindings(parsed.findings) } }
 }
 
 export function validateProbes(map: RestoreMap, conversation: string): { kept: Probe[]; dropped: Dropped[] } {
@@ -243,17 +224,16 @@ export function mapPrompt(problem?: string): string {
   return [
     ...(problem ? [problem] : []),
     'Read this conversation and write a restore map as JSON only, no prose, no tools are available.',
-    'The JSON must have exactly two keys:',
+    'The JSON must have exactly three keys:',
     '- "entries": a list of short entries that point to sources instead of copying them.',
     '  Each entry: { "id": string, "kind": one of ' + Object.values(Kind).map((k) => JSON.stringify(k)).join(', ') + ',',
     '  "text": string, "pointer"?: string }.',
     '  The pointer is a file path with line range, or an id, where the entry came from.',
-    '- "probes": at most 12 questions, each { "id": string, "entry": the entry id it tests,',
+    '- "probes": exactly one question for every entry, and at most 12 entries in all, each { "id": string, "entry": the entry id it tests,',
     '  "kind": the entry kind, "grade": "exact" or "model", "question": string, "expected": string }.',
+    '- "findings": a list of strings, at most 40, from the whole conversation: every small thing that came up along the way and that nobody acted on,',
+    '  such as a hard-coded limit, an odd value or a bug left alone. Each in under 25 words, with its file and exact value. No entry and no probe for these. An empty list when there are none.',
     'Rules:',
-    '- First at most 12 entries of the other kinds, each with exactly one question. With findings, use at most 9 of the 12 questions for these.',
-    '- Then the findings: every small thing that came up along the way and that nobody acted on, such as a hard-coded limit, an odd value or a bug left alone. At most 40, the whole conversation through, each in under 20 words with its file and exact value.',
-    '- Ask about 3 of the findings, from early, middle and late in the conversation. The others get no question.',
     '- A "goal" and a "next_step" probe are required; use the other kinds when the conversation has them.',
     '- Grade "exact" only for paths, file names, ids and codes, without line numbers, and copy the expected value word for word from the conversation; the expected holds the bare value and nothing else.',
     '- Ask specific questions about facts that would be costly to lose. Do not ask about anything named in almost every message, such as the project\'s main file.',

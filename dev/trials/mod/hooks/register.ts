@@ -3,6 +3,7 @@
 import type { Register } from 'claude-code'
 import { mapPrompt, parseMap, validateProbes, hasRequired, quizPrompt, parseAnswers } from '../src/probes'
 import { gradeExact, graderPrompt, parseGrades, score, isNotKnown, dropFailedBaseline } from '../src/grade'
+import { lostFindings } from '../src/findings'
 import { compactInstructions } from '../src/instructions'
 import { gapNote, uncheckedEntries } from '../src/restore'
 
@@ -107,10 +108,13 @@ async function measure($: any, cfg: any): Promise<void> {
     await quiz($, 'hiddenAfter' + n, cfg.hidden)
   }
   const grades = rec.after1?.grades
-  if (cfg.restore && grades && grades.some((g: any) => g.verdict !== 'correct')) {
+  const left = lostFindings(rec.map?.findings ?? [], c.messages.map((m: any) => m.text ?? '').join('\n'))
+  rec.findings = { listed: rec.map?.findings?.length ?? 0, lost: left.length }
+  const wrong = (grades ?? []).some((g: any) => g.verdict !== 'correct')
+  if (cfg.restore && grades && (wrong || left.length > 0)) {
     // As the plugin does: entries no kept question tests go into the note as well.
-    const unchecked = uncheckedEntries(rec.map, kept, new Set())
-    rec.note = gapNote(rec.map, grades, '', unchecked)
+    const unchecked = wrong ? uncheckedEntries(rec.map, kept, new Set()) : []
+    rec.note = gapNote(rec.map, grades, '', unchecked, left)
     await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: rec.note }] } })
   }
 }

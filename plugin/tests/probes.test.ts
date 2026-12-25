@@ -72,12 +72,19 @@ test('parseMap finds the object after a decoy brace (point 4)', () => {
   expect(r2.ok).toBe(true)
 })
 
-test('parseMap rejects a probe whose kind differs from its entry\'s kind (point 5)', () => {
-  const r = parseMap(
-    '{"entries": [{"id": "e1", "kind": "goal", "text": "a"}], "probes": [{"id": "p1", "entry": "e1", "kind": "next_step", "grade": "model", "question": "q", "expected": "e"}]}',
-  )
-  expect(r.ok).toBe(false)
-  if (!r.ok) expect(r.error).toContain('p1')
+test('a bad line costs that line and not the whole map', () => {
+  const entry = { id: 'e1', kind: Kind.Goal, text: 'a' }
+  const good = { id: 'p1', entry: 'e1', kind: Kind.Goal, grade: GradeBy.Model, question: 'q', expected: 'e' }
+  const read = (entries: unknown[], probes: unknown[]) => parseMap(JSON.stringify({ entries, probes }))
+  const only = { ok: true, value: { entries: [entry], probes: [good], findings: [] } }
+  // Probes: another kind than its entry, no such entry, a repeated id, an unknown grade, not an object.
+  for (const bad of [{ ...good, id: 'p2', kind: Kind.NextStep }, { ...good, id: 'p2', entry: 'e7' }, { ...good, question: 'again' }, { ...good, id: 'p2', grade: 'vibes' }, 3]) {
+    expect(read([entry], [good, bad])).toEqual(only)
+  }
+  // Entries: an unknown kind, a repeated id, no text.
+  for (const bad of [{ id: 'e2', kind: 'wish', text: 'x' }, { ...entry, text: 'b' }, { id: 'e2', kind: Kind.Goal }]) {
+    expect(read([entry, bad], [good])).toEqual(only)
+  }
 })
 
 test('parseMap accepts JSON followed by prose containing a brace (review F3)', () => {
@@ -97,39 +104,12 @@ test('parseMap rejects wrong shapes', () => {
   expect(parseMap('[]').ok).toBe(false)
   expect(parseMap('{"entries": {},"probes": []}').ok).toBe(false)
   expect(parseMap('{"entries": [],"probes": 3}').ok).toBe(false)
-  expect(parseMap('{"entries": [{"id": "e1", "kind": "wish", "text": "x"}], "probes": []}').ok).toBe(false)
-  expect(parseMap('{"entries": [{"id": "e1", "kind": "goal", "text": "x"}], "probes": [{"id": "p1", "entry": "e1", "kind": "goal", "grade": "vibes", "question": "q", "expected": "e"}]}').ok).toBe(false)
 })
 
-test('parseMap rejects unknown kinds, naming them', () => {
+test('with no usable entry at all, parseMap says what was wrong with the first', () => {
   const r = parseMap('{"entries": [{"id": "e1", "kind": "wish", "text": "x"}], "probes": []}')
   expect(r.ok).toBe(false)
   if (!r.ok) expect(r.error).toContain('wish')
-})
-
-test('parseMap rejects duplicate ids, naming them', () => {
-  const dupEntries =
-    '{"entries": [{"id": "e1", "kind": "goal", "text": "a"}, {"id": "e1", "kind": "goal", "text": "b"}], "probes": []}'
-  const r = parseMap(dupEntries)
-  expect(r.ok).toBe(false)
-  if (!r.ok) expect(r.error).toContain('e1')
-
-  const dupProbes =
-    '{"entries": [{"id": "e1", "kind": "goal", "text": "a"}], "probes": [{"id": "p1", "entry": "e1", "kind": "goal", "grade": "model", "question": "q", "expected": "e"}, {"id": "p1", "entry": "e1", "kind": "goal", "grade": "model", "question": "q2", "expected": "e2"}]}'
-  const r2 = parseMap(dupProbes)
-  expect(r2.ok).toBe(false)
-  if (!r2.ok) expect(r2.error).toContain('p1')
-})
-
-test('parseMap rejects a probe naming a missing entry, naming both', () => {
-  const r = parseMap(
-    '{"entries": [{"id": "e1", "kind": "goal", "text": "a"}], "probes": [{"id": "p9", "entry": "e7", "kind": "goal", "grade": "model", "question": "q", "expected": "e"}]}',
-  )
-  expect(r.ok).toBe(false)
-  if (!r.ok) {
-    expect(r.error).toContain('p9')
-    expect(r.error).toContain('e7')
-  }
 })
 
 // ---- validateProbes ----
@@ -299,9 +279,8 @@ test('mapPrompt says what it must say', () => {
   expect(p).toContain('word for word')
   expect(p).toContain('CLAUDE.md')
   expect(p).toContain('no tools are available')
-  expect(p).toContain('at most 12 questions')
-  expect(p).toContain('at most 12 entries of the other kinds, each with exactly one question')
-  expect(p).toContain('Ask about 3 of the findings')
+  expect(p).toContain('exactly one question for every entry, and at most 12 entries in all')
+  expect(p).toContain('"findings": a list of strings, at most 40')
 })
 
 test('quizPrompt asks exact probes for the bare value only (point 1)', () => {
@@ -419,7 +398,7 @@ test('an exact answer with a backslash or quotes is found in the conversation', 
 test('every kind can be parsed, and the prompt names it', () => {
   for (const kind of Object.values(Kind)) {
     const map = { entries: [{ id: 'e1', kind, text: 'x' }], probes: [{ id: 'p1', entry: 'e1', kind, grade: GradeBy.Exact, question: 'q?', expected: 'x' }] }
-    expect(parseMap(JSON.stringify(map))).toEqual({ ok: true, value: map })
+    expect(parseMap(JSON.stringify(map))).toEqual({ ok: true, value: { ...map, findings: [] } })
     expect(mapPrompt()).toContain('"' + kind + '"')
   }
   expect(parseMap('{"entries": [{"id": "e1", "kind": "nonsense", "text": "x"}], "probes": []}').ok).toBe(false)

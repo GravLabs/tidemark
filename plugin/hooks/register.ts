@@ -10,6 +10,7 @@ import { gapNote, finalLine, auditOutcome, restoreDeniedLine, plain, uncheckedEn
 import { statusLine } from '../src/status'
 import { compactionPoint } from '../src/point'
 import { compactInstructions } from '../src/instructions'
+import { lostFindings } from '../src/findings'
 import { recordDir, recordFiles, scoreLine, projectFolder, oldCycles, CYCLE_FILES } from '../src/store'
 import { versionNotice, otherPlugins, otherNotice } from '../src/notices'
 import type { Receipt } from '../src/store'
@@ -31,6 +32,8 @@ type Cycle = {
   dropped: Dropped[]
   /** Entries whose answer was never said, or not known before the compaction. */
   doubtful: Set<string>
+  /** The small findings that are not in the new summary. */
+  lostFindings: string[]
   baseline: Grade[] | null
   baselineTokens: number | null
   before: number | null
@@ -441,7 +444,7 @@ async function doPrepare($: any): Promise<void> {
   cycleNo += 1
   const my = cycleNo
   const mine: Cycle = {
-    n: my, map: null, kept: [], dropped: [], doubtful: new Set(), baseline: null, baselineTokens: null, before: null, after: null,
+    n: my, map: null, kept: [], dropped: [], doubtful: new Set(), lostFindings: [], baseline: null, baselineTokens: null, before: null, after: null,
     startedAt: await $.clock.now(), preparedMs: null, compactedMs: null, quizMs: null,
     answers: {}, grades: null, audit: null, measured: false, stale: 0,
     restoreFailed: false, late: false, folder: '', deadlineFired: false, prepareRecorded: false, fill: S.fill,
@@ -561,6 +564,9 @@ async function recordCompaction($: any, mine: Cycle | null, started: number, res
   if (ok) {
     mine.before = result.tokensBefore ?? null
     mine.after = result.tokensAfter ?? null
+    const text = (result.messages ?? []).map((m: any) => m.text ?? '').join('\n')
+    // Without a text there is nothing to look in.
+    if (text !== '') mine.lostFindings = lostFindings(mine.map?.findings ?? [], text)
   }
   emitUsage($, UsageEvent.CompactEnd, { startedBy: mine.startedBy, ok, tokensBefore: ok ? mine.before : null, tokensAfter: ok ? mine.after : null, ms })
   return ok
@@ -586,7 +592,7 @@ async function doQuiz($: any): Promise<void> {
   const end = async (grades: Grade[] | null): Promise<void> => {
     const { score: value, ...counts } = score(grades ?? [])
     emitUsage($, UsageEvent.QuizEnd, { ok: grades !== null, score: value, ...counts, byKind: kindCounts(grades ?? [], probes), late: mine.late, ms: mine.quizMs })
-    await tell($, { type: EventType.QuizGraded, ok: grades !== null, lost: lostOf(grades).length })
+    await tell($, { type: EventType.QuizGraded, ok: grades !== null, lost: lostOf(grades).length + (grades === null ? 0 : mine.lostFindings.length) })
   }
   try {
     const reply = await forkAsk($, quizPrompt(probes), signalOf(mine))
@@ -613,7 +619,7 @@ async function doQuiz($: any): Promise<void> {
     // command shows it from then on, not after the audit.
     lastScore = score(grades).score
     // With something lost, the line waits until it has been put back.
-    if (lostOf(grades).length === 0) $.ui.log(finalLine(score(grades), 0))
+    if (lostOf(grades).length + mine.lostFindings.length === 0) $.ui.log(finalLine(score(grades), 0))
     await end(grades)
   } catch {
     if (cycle === mine) await end(null)
@@ -650,8 +656,8 @@ async function doRestore($: any): Promise<void> {
     }
     // Entries the map holds but no kept probe tests cannot be checked; when
     // something was lost they ride the note too, uncounted and unaudited.
-    const unchecked = uncheckedEntries(mine.map, mine.kept, mine.doubtful)
-    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked)
+    const unchecked = lost.length === 0 ? [] : uncheckedEntries(mine.map, mine.kept, mine.doubtful)
+    const note = gapNote(mine.map, mine.grades ?? [], dir === null ? '' : dir + '/map.json', unchecked, mine.lostFindings)
     const redacted = await $.session.redact(note)
     if (cycle !== mine) return
     // A "system" notice is never read by the model; the note must ride the
@@ -669,14 +675,15 @@ async function doRestore($: any): Promise<void> {
       mine.restoreFailed = true
       // The person is told once, and never "Put back" when it did not happen.
       $.ui.log(restoreDeniedLine(score(mine.grades ?? [])))
-    } else if (lost.length > 0) {
+    } else {
       // The line waits for the append so it never claims a restore that failed.
-      $.ui.log(finalLine(score(mine.grades ?? []), lost.length))
+      $.ui.log(finalLine(score(mine.grades ?? []), lost.length, mine.lostFindings.length))
     }
     emitUsage($, UsageEvent.RestoreEnd, {
       ok: !('deny' in result),
       putBack: 'deny' in result ? 0 : lost.length,
       unchecked: unchecked.length,
+      findings: 'deny' in result ? 0 : mine.lostFindings.length,
     })
     await tell($, { type: EventType.RestoreAdded, ok: !('deny' in result) })
   } catch {
@@ -695,7 +702,8 @@ async function doAudit($: any): Promise<void> {
     const lost = lostOf(mine.grades)
       .map((g) => mine.kept.find((p) => p.id === g.probe))
       .filter((p): p is Probe => p !== undefined)
-    const answers = await forkAnswers($, lost, signalOf(mine))
+    // Findings are not asked about; with nothing else lost there is nothing to check.
+    const answers = lost.length === 0 ? null : await forkAnswers($, lost, signalOf(mine))
     const grades = answers === null ? [] : (await gradeAll($, lost, answers.answers, signalOf(mine))) ?? []
     if (cycle !== mine) return
     mine.audit = auditOutcome(lost, grades)

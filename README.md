@@ -47,6 +47,9 @@ blocks a compaction.
 4. The session answers the same questions again. The score is the share it still gets right.
 5. A note with the lost items goes back into the conversation. After your next message, those are asked once more.
 
+The list also has up to 40 small findings along the way, such as a hard-coded limit or a bug left alone. TIDEMARK looks for
+each in the new summary and puts back the ones that are missing.
+
 ## Does it work?
 
 <picture>
