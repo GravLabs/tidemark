@@ -230,3 +230,17 @@ for (const late of ['good', 'unreadable', 'rejected'] as const) {
     expect(x.logs.filter((l) => l.includes('kept 75 of 100')).length).toBe(1)
   })
 }
+
+test('fewer than four good questions before the compaction: it still compacts, and says it was not measured', async ($: any, on: any) => {
+  const x = await start($, on)
+  await now($)
+  await until(() => x.forks.length === 1, 'the map request')
+  x.forks[0].answer(MAP)
+  await until(() => x.forks.length === 2, 'the baseline quiz')
+  x.forks[1].answer(answers(['p3']))
+  await until(() => x.compactions === 1, 'the compaction')
+  await until(() => x.logs.length > 0, 'a result line')
+  await tick(200)
+  expect(x.forks.length).toBe(2)
+  expect(x.logs).toEqual(['TIDEMARK: this compaction was not measured.'])
+})
