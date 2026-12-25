@@ -145,7 +145,6 @@ def measure(engine, only):
 
 
 def checks():
-    d = load(version())
     tested = re.search(r'TESTED = \[(.*?)\]', open(os.path.join(ROOT, 'plugin/src/notices.ts')).read()).group(1)
     unit = subprocess.run(['./check.sh'], cwd=ROOT, capture_output=True, text=True)
     passed = re.search(r'^ *(\d+) pass', unit.stdout + unit.stderr, re.M)
@@ -157,6 +156,8 @@ def checks():
         leaks = subprocess.run(['docker', 'run', '--rm', '-v', t + '/r:/r:ro', 'ghcr.io/gitleaks/gitleaks:latest', 'git', '/r', '--no-banner', '--redact'], capture_output=True, text=True)
     if leaks.returncode not in (0, 1):
         sys.exit('metrics: Gitleaks did not run')
+    # Read only now: other parts may have been saved during these fifteen minutes.
+    d = load(version())
     d['checks'] = dict(unit=int(passed.group(1)) if passed and unit.returncode == 0 else 0, session=len(re.findall(r': PASS', session)), sessionFailed=len(re.findall(r'failed \(try 2\)', session)),
                        claude=re.findall(r"'([\d.]+)'", tested), findings=len(json.loads(sem.stdout)['results']) + leaks.returncode)
     save(d)
