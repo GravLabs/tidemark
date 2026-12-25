@@ -8,6 +8,12 @@
       "title": "Preparation budget",
       "description": "Milliseconds a preparation may take before its forks are aborted and the cycle ends unmeasured.",
       "default": 90000
+    },
+    "quietWaitMs": {
+      "type": "number",
+      "title": "Quiet wait",
+      "description": "Milliseconds of quiet after a reply before a compaction starts by itself.",
+      "default": 20000
     }
   }
 }

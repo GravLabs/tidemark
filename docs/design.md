@@ -1,6 +1,6 @@
 # TIDEMARK design
 
-Status: accepted by the owner on 2026-12-24, including the three decisions below. Step 1 is done; step 2 is being built.
+Status: accepted by the owner on 2026-12-24, including the three decisions below. Steps 1 and 2 are done; step 3, the automatic trigger, is in review.
 Measured on Claude Code 2.1.357, 2026-12-24. API types read from 2.1.358.
 
 ## What it does
@@ -32,7 +32,7 @@ default, `/tidemark off` stops it, and it waits 20 seconds after a reply, with a
 | State | Enters when | Does | Leaves to |
 | --- | --- | --- | --- |
 | `WATCH` | start, or usage falls below the trigger after a compaction | reads usage after each turn | `DUE` at the trigger |
-| `DUE` | trigger reached | waits for a quiet moment (below) | `PREPARE` |
+| `DUE` | trigger reached | waits for a quiet moment (below), then 20 seconds more, with a notice | `PREPARE` |
 | `PREPARE` | quiet moment, `/tidemark now`, or any other compaction starting | fork 1 writes map and probes; fork 2 answers the probes as a baseline; saves both | `COMPACT` |
 | `COMPACT` | map saved, or preparation timed out | runs `$.session.compact`, or lets the one already starting continue | `QUIZ`, or `COOL` if unprepared |
 | `QUIZ` | the compacted conversation is live | a fork answers the probes blind; grades them | `RESTORE`, or `COOL` if nothing was lost |
@@ -44,6 +44,11 @@ default, `/tidemark off` stops it, and it waits 20 seconds after a reply, with a
 waits for another turn to finish normally. If the person submits a prompt, starts a draft or
 presses Esc during `PREPARE`, the forks are cancelled, the map is discarded, and the state returns to `DUE`. If usage
 falls below the trigger while waiting (after `/clear`, for example), the state returns to `WATCH`.
+
+**The 20-second wait** starts when a reply ends and the moment is quiet. A line under the prompt counts down: "compacting
+in 14 s · Esc or typing cancels (context 84%)". Typing, Esc or a new prompt ends it, and the next reply can start a new
+one. `/tidemark now` skips the wait. `/tidemark off` stops automatic starts in every session until `/tidemark on`; it also
+leaves typed and automatic compactions alone. With nobody at the prompt (`claude -p`, the SDK) nothing starts by itself.
 
 **Compactions TIDEMARK did not start** (automatic, or a typed `/compact`) go through its `session.compact` hook, which
 runs `PREPARE` for up to 90 seconds and then always continues. If one arrives in the middle of a cycle, that cycle is
@@ -81,7 +86,7 @@ On the user's machine, in the plugin's own data folder and never in the project:
 Text goes through `$.session.redact` before it is written. The last 20 cycles per project are kept. Nothing is sent
 anywhere except the session's own model provider.
 
-Commands: `/tidemark` (state, last score, trend), `/tidemark now`, `/tidemark off`.
+Commands: `/tidemark` (state, last score), `/tidemark now`, `/tidemark off`, `/tidemark on`.
 
 ## Map and probe format
 

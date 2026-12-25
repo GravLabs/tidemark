@@ -13,12 +13,16 @@ import type { Action, Event, State, Step } from './types'
  *   AUDIT stay (decision F3).
  * - dueByManual: whether manual put us in DUE, which exempts DUE from the
  *   fill-below-trigger exit (the /clear case).
+ * - waiting: whether the quiet wait before an automatic start is running.
+ * - auto: whether a compaction may start by itself (/tidemark off).
  * `step` still accepts and returns State.
  */
 export type InternalState = State & {
   recorded: boolean
   auditSent: boolean
   dueByManual: boolean
+  waiting: boolean
+  auto: boolean
 }
 
 export function initialState(trigger = 80): InternalState {
@@ -34,6 +38,8 @@ export function initialState(trigger = 80): InternalState {
     recorded: false,
     auditSent: false,
     dueByManual: false,
+    waiting: false,
+    auto: true,
   }
 }
 
@@ -48,6 +54,8 @@ export function step(state: State, event: Event): Step {
     recorded: (state as InternalState).recorded ?? false,
     auditSent: (state as InternalState).auditSent ?? false,
     dueByManual: (state as InternalState).dueByManual ?? false,
+    waiting: (state as InternalState).waiting ?? false,
+    auto: (state as InternalState).auto ?? true,
   }
   const actions: Action[] = []
   const wasDue = s.phase === 'DUE'
@@ -64,6 +72,13 @@ export function step(state: State, event: Event): Step {
     case 'quiet':
       s.idle = event.idle
       s.draftEmpty = event.draftEmpty
+      break
+    case 'promptSubmitted':
+      // A reply is on its way: not idle until the next quiet event says so.
+      s.idle = false
+      break
+    case 'auto':
+      s.auto = event.on
       break
   }
 
@@ -96,13 +111,12 @@ export function step(state: State, event: Event): Step {
         break
       }
       // Rule 2: due when fill is known and at or past the trigger.
-      if (s.fill !== null && s.fill >= s.trigger) {
+      if (s.auto && s.fill !== null && s.fill >= s.trigger) {
         s.phase = 'DUE'
         // Rule 3: checked after every event, including the one that made it due.
         if (quiet(s)) {
-          s.phase = 'PREPARE'
-          s.origin = 'own'
-          actions.push({ type: 'prepare' })
+          s.waiting = true
+          actions.push({ type: 'wait' })
         }
       }
       break
@@ -126,14 +140,28 @@ export function step(state: State, event: Event): Step {
       }
       // A known fill below the trigger means we are not due any more (/clear).
       // Manual keeps us here until a quiet moment.
-      if (!s.dueByManual && s.fill !== null && s.fill < s.trigger) {
+      // Neither are we when the person has switched automatic starts off.
+      if (!s.dueByManual && (!s.auto || (s.fill !== null && s.fill < s.trigger))) {
         s.phase = 'WATCH'
         break
       }
-      if (quiet(s)) {
+      if (!quiet(s)) {
+        // A draft, Esc or a new prompt ends the wait; the next quiet moment
+        // starts a new one.
+        if (s.waiting) {
+          s.waiting = false
+          actions.push({ type: 'cancelWait' })
+        }
+        break
+      }
+      // The person asked for it, or the full wait has passed in quiet.
+      if (s.dueByManual || (s.waiting && event.type === 'waited')) {
         s.phase = 'PREPARE'
         s.origin = 'own'
         actions.push({ type: 'prepare' })
+      } else if (!s.waiting) {
+        s.waiting = true
+        actions.push({ type: 'wait' })
       }
       break
     }
@@ -300,8 +328,13 @@ export function step(state: State, event: Event): Step {
     }
   }
 
-  // Leaving DUE clears the manual exemption.
-  if (wasDue && s.phase !== 'DUE') s.dueByManual = false
+  // Leaving DUE clears the manual exemption and ends a wait, before anything
+  // that starts instead.
+  if (wasDue && s.phase !== 'DUE') {
+    s.dueByManual = false
+    if (s.waiting) actions.unshift({ type: 'cancelWait' })
+    s.waiting = false
+  }
 
   return { state: s, actions }
 }

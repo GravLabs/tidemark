@@ -30,6 +30,10 @@ export type Event =
   | { type: 'promptSubmitted' }
   /** /tidemark now */
   | { type: 'manual' }
+  /** /tidemark on or off: whether a compaction may start by itself. */
+  | { type: 'auto'; on: boolean }
+  /** The quiet wait has run its full time. */
+  | { type: 'waited' }
   /** A compaction we did not start reached our hook. */
   | { type: 'foreignCompaction' }
   /** ok: false covers failure, timeout and too few usable probes. */
@@ -44,6 +48,9 @@ export type Event =
   | { type: 'recorded'; trigger: number }
 
 export type Action =
+  /** Tell the person, and start the quiet wait before an automatic start. */
+  | { type: 'wait' }
+  | { type: 'cancelWait' }
   | { type: 'prepare' }
   | { type: 'cancelPrepare' }
   /** Call $.session.compact. */
