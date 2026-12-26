@@ -153,7 +153,8 @@ def play(item, arm, plugin):
         if arm == 'tidemark':
             out['receipt'] = s.files('/root/.claude/plugins/data', 'receipt.json')
             out['map'] = s.files('/root/.claude/plugins/data', 'map.json')
-            out['note'] = '\n'.join(m for m in re.findall(r'"text":"(TIDEMARK restore.*?)"[,}]', s.files('/root/.claude/projects', sid + '.jsonl')))[:20000]
+            notes = [x for x in s.files('/root/.claude/projects', sid + '.jsonl').split('\n') if 'TIDEMARK restore' in x]
+            out['note'] = '\n'.join(notes)[:30000]
         return out
     finally:
         if s:
