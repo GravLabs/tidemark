@@ -41,12 +41,17 @@ def interval(per_task, times=10000):
     return means[int(times * .025)], means[int(times * .975)]
 
 
+def split(task, run):
+    """The last request before the ways part."""
+    return run.get('split') or tasks.rounds(task) // 2
+
+
 def compare(runs, a, b, early=False):
     """a minus b, in points: per task over its repeats, then over tasks."""
     by = defaultdict(list)
     for (task, _), arms in runs.items():
         if a in arms and b in arms:
-            x, y = (worth(arms[k], tasks.rounds(task) // 2, early) for k in (a, b))
+            x, y = (worth(arms[k], split(task, arms[k]), early) for k in (a, b))
             if x is not None and y is not None:
                 by[task].append(x - y)
     return {t: mean(v) for t, v in by.items()}, [d for v in by.values() for d in v]
@@ -70,9 +75,8 @@ def main():
             runs[r['task'], r['repeat']][r['arm']] = r
     print(f'{"task":44} {"nr":>2} ' + ' '.join(f'{x:>9}' for x in ARMS) + '  put back')
     for (task, n), arms in sorted(runs.items()):
-        half = tasks.rounds(task) // 2
-        said = ' '.join((arms.get('tidemark', {}).get('compact') or {}).get('said', []))
-        print(f'{task[6:50]:44} {n:>2} ' + ' '.join(f'{worth(arms[x], half):>9.1f}' if x in arms else f'{"-":>9}' for x in ARMS) + '  ' + said[:60])
+        said = ' '.join((arms.get('tidemark', {}).get('compact') or {}).get('said', [])) or '/'.join(str(len(arms[x].get('compactions', []))) for x in ARMS if x in arms) + ' compactions'
+        print(f'{task[6:50]:44} {n:>2} ' + ' '.join(f'{worth(arms[x], split(task, arms[x])):>9.1f}' if x in arms else f'{"-":>9}' for x in ARMS) + '  ' + said[:60])
     for name, x, y in (('What a compaction costs (plain - full)', 'plain', 'full'), ('What TIDEMARK gains (tidemark - plain)', 'tidemark', 'plain')):
         for early in (False, True):
             per_task, single = compare(runs, x, y, early)

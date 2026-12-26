@@ -21,23 +21,26 @@ CLAUDE = os.path.expanduser('~/.local/share/claude/versions/2.1.357')
 ARMS = ('full', 'plain', 'tidemark')
 TOOLS = 'Bash,Read,Edit,Write,Glob,Grep,TaskCreate,TaskUpdate,TaskList,TaskGet'
 TURN_LIMIT = 45 * 60
+PAUSE = 30
+# The harder round: what Claude Code is told a context can hold, for plain and tidemark. Set once, see PLAN.md.
+SMALL = 75_000
+LARGE = 512_000
 COMPACT_LIMIT = 20 * 60
 
 
-def environment():
+def environment(context=LARGE):
     """Only what points at the model; nothing else of the person's settings goes into the container."""
     with open(os.environ['TIDEMARK_LOCAL_SETTINGS']) as f:
         env = json.load(f)['env']
     keep = {k: v for k, v in env.items() if k.startswith('ANTHROPIC_') or k == 'CLAUDE_CODE_EFFORT_LEVEL'}
-    # Room enough that nothing is compacted except by us.
-    return dict(keep, CLAUDE_CODE_MAX_CONTEXT_TOKENS='512000', DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
+    return dict(keep, CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(context), DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
                 IS_SANDBOX='1', TERM='xterm-256color', LANG='C.UTF-8')
 
 
 class Session:
     """Claude Code in a container, with a person at the keyboard."""
 
-    def __init__(self, img, args, plugin=None):
+    def __init__(self, img, args, plugin=None, context=LARGE):
         self.dir = tempfile.mkdtemp(prefix='tm-evidence-')
         self.box = Box(img, '-v', f'{CLAUDE}:/opt/claude:ro')
         self.box.run('rm -rf /opt/helper /opt/tidemark /out; mkdir /out')
@@ -48,7 +51,7 @@ class Session:
             dirs += ['--plugin-dir', '/opt/tidemark']
         env = os.path.join(self.dir, 'env')
         with os.fdopen(os.open(env, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
-            f.write(''.join(f'{k}={v}\n' for k, v in environment().items()))
+            f.write(''.join(f'{k}={v}\n' for k, v in environment(context).items()))
         self.name = os.path.basename(self.dir)
         self.tmux('new-session', '-d', '-s', 's', '-x', '200', '-y', '50', 'docker', 'exec', '-it', '-w', '/app', '--env-file', env, self.box.name, '/opt/claude', *args,
                   *dirs, '--setting-sources', 'project', '--strict-mcp-config', '--no-chrome', '--permission-mode', 'dontAsk', '--allowedTools', TOOLS, '--tools', TOOLS)
@@ -113,6 +116,16 @@ class Session:
         time.sleep(3)
         said = re.findall(r'tidemark: (.*)', self.screen(200))
         return dict(seconds=round(time.time() - began), said=[s.strip() for s in said], **json.loads(self.read('compacted') or '{}'))
+
+    def pause(self):
+        """A person reads the reply. If a compaction begins meanwhile, they wait for it."""
+        time.sleep(PAUSE)
+        began = time.time()
+        self.wait(lambda: not re.search(r'preparing to compact|compacting in \d+ s|Compacting conversation', self.screen()), COMPACT_LIMIT, 'a compaction never ended')
+        return round(PAUSE + time.time() - began)
+
+    def compactions(self):
+        return [json.loads(x) for x in self.read('compactions').split('\n') if x]
 
     def files(self, folder, pattern):
         r = self.box.run(f"find {folder} -name '{pattern}' -print0 2>/dev/null | xargs -0 -r cat")
@@ -202,12 +215,39 @@ def second_half(task, tag, sid, arm, half, plugin):
         docker('rmi', '-f', tmp, check=False)
 
 
+def rest(task, tag, sid, arm, plugin):
+    """The harder round: all requests after the first, with compactions that come by themselves."""
+    s = Session(tag, ['--resume', sid], plugin if arm == 'tidemark' else None, LARGE if arm == 'full' else SMALL)
+    out, tmp = dict(turns=[], scores={}, split=1), f'{tag}-{arm}'
+    try:
+        s.turn('Short break, I am back. Reply with just OK, then we go on.')
+        s.pause()
+        for n in range(2, tasks.rounds(task) + 1):
+            t = s.turn(tasks.request(task, n))
+            s.box.commit(tmp)
+            out['scores'][n] = tasks.score(tmp, task, n)
+            docker('rmi', '-f', tmp, check=False)
+            out['turns'].append(dict(t, pause=s.pause()))
+        out['compactions'] = s.compactions()
+        out['used'] = usage(s.files('/root/.claude/projects', sid + '.jsonl'))
+        out['project'] = s.keep(tmp.split('/')[1].replace(':', '-'))
+        if arm == 'tidemark':
+            out['own'] = s.files('/root/.claude/plugins/data', 'scores.jsonl')
+            out['receipt'] = s.files('/root/.claude/plugins/data', 'receipt.json')
+            out['map'] = s.files('/root/.claude/plugins/data', 'map.json')
+        return out
+    finally:
+        s.close()
+        docker('rmi', '-f', tmp, check=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--engine', choices=['local'], required=True)
     p.add_argument('--task', nargs='*', default=tasks.names(), choices=tasks.names())
     p.add_argument('--repeat', nargs='*', type=int, default=[0])
     p.add_argument('--arm', nargs='*', default=list(ARMS), choices=ARMS)
+    p.add_argument('--hard', action='store_true', help='the harder round of PLAN.md')
     p.add_argument('--release', default='v0.1.2')
     p.add_argument('--out', required=True)
     a = p.parse_args()
@@ -233,7 +273,7 @@ def main():
         with open(a.out, 'a') as f:
             f.write(json.dumps(r) + '\n')
         last = list((r.get('scores') or {}).values())[-1:] or [r.get('score')]
-        print(task[6:40], repeat, arm, f"{r['seconds']}s", 'ERROR ' + r['error'][:300] if r.get('error') else {k: v for k, v in (last[0] or {}).items() if k != 'by'}, (r.get('compact') or {}).get('said', ''), flush=True)
+        print(task[6:40], repeat, arm, f"{r['seconds']}s", 'ERROR ' + r['error'][:300] if r.get('error') else {k: v for k, v in (last[0] or {}).items() if k != 'by'}, (r.get('compact') or {}).get('said', '') or f"{len(r['compactions'])} compactions" if 'compactions' in r else '', flush=True)
         return r
     try:
         for repeat in a.repeat:
@@ -241,13 +281,13 @@ def main():
                 if not tasks.trusted(task):
                     print(task[6:40], 'left out: its reference solution does not pass here', flush=True)
                     continue
-                half = tasks.rounds(task) // 2
-                tag = f'{tasks.repository(task)}:half-{repeat}'
+                half = 1 if a.hard else tasks.rounds(task) // 2
+                tag = f"{tasks.repository(task)}:{'one' if a.hard else 'half'}-{repeat}"
                 first = do(task, repeat, 'first', lambda: first_half(task, repeat, tag, half))
                 if first.get('error'):
                     continue
                 for arm in a.arm:
-                    do(task, repeat, arm, lambda: second_half(task, tag, first['sid'], arm, half, plugin))
+                    do(task, repeat, arm, lambda: rest(task, tag, first['sid'], arm, plugin) if a.hard else second_half(task, tag, first['sid'], arm, half, plugin))
                 tasks.tidy(task)
     finally:
         shutil.rmtree(plugin)

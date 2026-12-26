@@ -49,6 +49,27 @@ measure chance. A session in which TIDEMARK put nothing back should differ from 
 First step, a check for room: full against plain. If plain is less than 5 points below full, compaction costs nothing there and no
 tool can help. Then sessions get longer, with more compactions, once. If there is still no room, that is the answer.
 
+## The harder round
+
+Written on 2026-12-26 after five tasks of the first round, before any result of this one. In the first round a compaction cost nothing
+(plain minus full: +0.7 points over four finished tasks), so this is the one harder round the plan allows. The first round is reported
+as it stands.
+
+What changes, for every task alike:
+
+- The sessions part after the first request, not after half. All later requests are under test.
+- Nobody types a compaction. plain and tidemark get a small context, and Claude Code compacts by itself whenever it is full, also in the
+  middle of a request, when the request itself is part of what gets summarized. A small context stands for a long session: what
+  matters is how often everything is squeezed into a summary. full keeps a context of 512,000 tokens.
+- TIDEMARK runs as people use it: it may start by itself in a pause, and it measures and repairs what Claude Code starts.
+- After every reply there is a pause of 30 seconds in every arm, as when a person reads. A compaction that began is waited for.
+- The size of the small context is set once, with sessions that are not part of the test, so that Claude Code compacts at about 45,000 to
+  60,000 tokens. It is not changed after the first result.
+
+The tasks, their order, the main measure and the decision table stay the same. The check for room is made after eight tasks: if plain
+is less than 5 points below full, there is no room here either, and the answer is that TIDEMARK is not meaningful for this kind of work.
+Otherwise all tasks are run, then repeats.
+
 ## Order and cost
 
 Qwen4 (local) first. Sonnet 5.6 last, only after the owner has seen the expected cost.
