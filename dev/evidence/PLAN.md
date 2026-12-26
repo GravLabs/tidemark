@@ -70,6 +70,12 @@ The tasks, their order, the main measure and the decision table stay the same. T
 is less than 5 points below full, there is no room here either, and the answer is that TIDEMARK is not meaningful for this kind of work.
 Otherwise all tasks are run, then repeats.
 
+Noted while it runs:
+
+- Third task, first repeat: full was compacted once, at 479,000 tokens, the most the local model takes. It is not quite full there.
+- Third task, first repeat: with plain, one request ended with an error after many compactions in a row. The reason was not kept, since the
+  runner left out large session files (corrected since). The result counts as it is. The task gets a second repeat in every arm.
+
 ## Order and cost
 
 Qwen4 (local) first. Sonnet 5.6 last, only after the owner has seen the expected cost.

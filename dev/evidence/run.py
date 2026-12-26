@@ -95,7 +95,11 @@ class Session:
             self.tmux('send-keys', '-t', 's', 'Escape')
             self.wait(lambda: self.read('turn') not in ('', was), 60, 'no reply, and Esc did not stop it')
         time.sleep(1.5)
-        return dict(end=self.read('turn').split()[-1], seconds=round(time.time() - began))
+        end = dict(end=self.read('turn').split()[-1], seconds=round(time.time() - began))
+        if end['end'] != 'answer':
+            # Why, in Claude Code's own words: a compaction that failed is a result, a broken connection is not.
+            end['screen'] = '\n'.join(x.rstrip() for x in self.screen(60).split('\n') if x.strip())[-4000:]
+        return end
 
     def compact(self, arm):
         began = time.time()
@@ -135,7 +139,7 @@ class Session:
         """The project's text files and the session, to look at later. Returns a fingerprint of the project."""
         folder = os.path.join(tasks.HOME, 'results', 'files')
         os.makedirs(folder, exist_ok=True)
-        self.box.run("cd / && find app root/.claude/projects -type f -size -4M -not -path '*/.git/*' -not -path '*/node_modules/*' -print0 | xargs -0 grep -lIZ '' | tar czf /out/keep.tgz --null -T -")
+        self.box.run("cd / && find app root/.claude/projects -type f \\( -size -4M -o -name '*.jsonl' \\) -not -path '*/.git/*' -not -path '*/node_modules/*' -print0 | xargs -0 grep -lIZ '' | tar czf /out/keep.tgz --null -T -")
         docker('cp', f'{self.box.name}:/out/keep.tgz', os.path.join(folder, name + '.tgz'), check=False)
         return self.box.run("find . -type f -not -path './.git/*' -print0 | xargs -0 grep -lIZ '' | sort -z | xargs -0 sha256sum | sha256sum").stdout[:16]
 
