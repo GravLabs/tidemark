@@ -40,11 +40,11 @@ def environment(context=LARGE):
 class Session:
     """Claude Code in a container, with a person at the keyboard."""
 
-    def __init__(self, img, args, plugin=None, context=LARGE):
+    def __init__(self, img, args, plugin=None, context=LARGE, helper='helper', tools=TOOLS):
         self.dir = tempfile.mkdtemp(prefix='tm-evidence-')
         self.box = Box(img, '-v', f'{CLAUDE}:/opt/claude:ro')
         self.box.run('rm -rf /opt/helper /opt/tidemark /out; mkdir /out')
-        self.box.put(os.path.join(HERE, 'helper'), '/opt/helper')
+        self.box.put(os.path.join(HERE, helper), '/opt/helper')
         dirs = ['--plugin-dir', '/opt/helper']
         if plugin:
             self.box.put(plugin, '/opt/tidemark')
@@ -54,7 +54,7 @@ class Session:
             f.write(''.join(f'{k}={v}\n' for k, v in environment(context).items()))
         self.name = os.path.basename(self.dir)
         self.tmux('new-session', '-d', '-s', 's', '-x', '200', '-y', '50', 'docker', 'exec', '-it', '-w', '/app', '--env-file', env, self.box.name, '/opt/claude', *args,
-                  *dirs, '--setting-sources', 'project', '--strict-mcp-config', '--no-chrome', '--permission-mode', 'dontAsk', '--allowedTools', TOOLS, '--tools', TOOLS)
+                  *dirs, '--setting-sources', 'project', '--strict-mcp-config', '--no-chrome', '--permission-mode', 'dontAsk', *(['--allowedTools', tools] if tools else []), '--tools', tools)
         self.wait(lambda: self.read('ready') and '❯' in self.screen(), 90, 'no prompt')
         os.unlink(env)
         time.sleep(2)
