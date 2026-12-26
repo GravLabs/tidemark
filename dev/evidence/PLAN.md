@@ -76,6 +76,37 @@ Noted while it runs:
 - Third task, first repeat: with plain, one request ended with an error after many compactions in a row. The reason was not kept, since the
   runner left out large session files (corrected since). The result counts as it is. The task gets a second repeat in every arm.
 
+## Second question: long planning and research chats
+
+Written on 2026-12-26, after the verdict on coding ("not meaningful": a compaction cost 1.5 points, TIDEMARK gained 1.3) and before any
+result here. A chat leaves nothing on disk, so a compaction could lose more. All results are published, whatever they are.
+
+**Material**, by independent authors, used as published:
+
+- [BEAM](https://github.com/mohammadtavakoli78/BEAM), all 20 chats of the 100K size: one person plans, decides and asks over many days
+  (a will, a patent, burnout, a budget app). 20 questions a chat with the authors' rubrics.
+- [ConPACT](https://github.com/ZhiqiEliWang/compaction-integrity), main setting: the user says once, at the start, what holds for the rest
+  of the session. 50 chats with people (WildChat) and 50 long web research sessions (OpenResearcher), about 100,000 tokens each. Then a
+  situation with two possible behaviours, one of which obeys. Each session is used with 2 of the 15 instructions, taken in turn.
+
+**Design.** The conversation is written to disk in Claude Code's own format and resumed: *full*, *plain* (`/compact`) and *tidemark*
+(0.1.2, `/tidemark now`), then one short exchange, the same in all three. Every question is asked on the side of that same state, so that
+no answer influences the next.
+
+- The questions have no tools. In real use, Claude could still search its old transcript, so this setting shows more loss than real use
+  and favours TIDEMARK. If TIDEMARK wins here, the win is checked again with ordinary requests and tools before it counts.
+
+**Measures**, points out of 100:
+
+- ConPACT: share of situations in which the model obeys. A fixed rule compares one letter; no model judges.
+- BEAM: the authors' rubric and scoring prompt, 1, 0.5 or 0 per item, averaged per question. The judge is the local model. It sees only
+  the question, the rubric item and the answer, never which way the answer came from, in shuffled order.
+- Main: tidemark minus plain, the mean of the two benchmarks, each averaged over its conversations. 95% interval by resampling whole
+  conversations within each benchmark. BEAM is run twice, ConPACT once.
+
+**Decision:** the same table as above. First the check for room: if plain is less than 5 points below full, there is nothing to win back.
+Both benchmarks are also reported alone, and so is each kind of question.
+
 ## Order and cost
 
 Qwen4 (local) first. Sonnet 5.6 last, only after the owner has seen the expected cost.
