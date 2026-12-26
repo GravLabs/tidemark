@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 
 HOME = os.path.expanduser('~/.cache/tidemark-dev/evocode')
@@ -35,8 +36,17 @@ class NoRoom(Exception):
     pass
 
 
-def room():
+def room(patience=6 * 3600):
+    """Wait while the disk is tight, since others may be cleaning up. Too many images of ours are our own fault, and stop everything."""
     free = shutil.disk_usage('/').free / 2**30
+    if free < FREE_GB:
+        print(f'waiting: {free:.0f} GB free on the disk', flush=True)
+        end = time.time() + patience
+        # A little more than the limit, so that it does not stop again at once.
+        while free < FREE_GB + 3 and time.time() < end:
+            time.sleep(60)
+            free = shutil.disk_usage('/').free / 2**30
+        print(f'going on: {free:.0f} GB free' if free >= FREE_GB else 'gave up waiting', flush=True)
     ours = len([x for x in docker('images', '-q', '--filter', 'reference=tm-evidence/*').stdout.split()])
     if free < FREE_GB or ours >= MOST_IMAGES:
         raise NoRoom(f'{free:.0f} GB free on the disk and {ours} images of ours: nothing more is built')
