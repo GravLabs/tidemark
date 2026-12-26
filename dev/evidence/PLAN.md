@@ -64,7 +64,7 @@ What changes, for every task alike:
 - TIDEMARK runs as people use it: it may start by itself in a pause, and it measures and repairs what Claude Code starts.
 - After every reply there is a pause of 30 seconds in every arm, as when a person reads. A compaction that began is waited for.
 - The size of the small context is set once, with sessions that are not part of the test, so that Claude Code compacts at about 45,000 to
-  60,000 tokens. It is not changed after the first result.
+  60,000 tokens. It is not changed after the first result. (Set on 2026-12-26 to 85,000: Claude Code then compacts at 52,000.)
 
 The tasks, their order, the main measure and the decision table stay the same. The check for room is made after eight tasks: if plain
 is less than 5 points below full, there is no room here either, and the answer is that TIDEMARK is not meaningful for this kind of work.

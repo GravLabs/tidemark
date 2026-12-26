@@ -23,7 +23,7 @@ TOOLS = 'Bash,Read,Edit,Write,Glob,Grep,TaskCreate,TaskUpdate,TaskList,TaskGet'
 TURN_LIMIT = 45 * 60
 PAUSE = 30
 # The harder round: what Claude Code is told a context can hold, for plain and tidemark. Set once, see PLAN.md.
-SMALL = 75_000
+SMALL = 85_000
 LARGE = 512_000
 COMPACT_LIMIT = 20 * 60
 
