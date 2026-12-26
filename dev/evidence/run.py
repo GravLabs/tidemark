@@ -118,6 +118,14 @@ class Session:
         r = self.box.run(f"find {folder} -name '{pattern}' -print0 2>/dev/null | xargs -0 -r cat")
         return r.stdout
 
+    def keep(self, name):
+        """The project's text files and the session, to look at later. Returns a fingerprint of the project."""
+        folder = os.path.join(tasks.HOME, 'results', 'files')
+        os.makedirs(folder, exist_ok=True)
+        self.box.run("cd / && find app root/.claude/projects -type f -size -4M -not -path '*/.git/*' -not -path '*/node_modules/*' -print0 | xargs -0 grep -lIZ '' | tar czf /out/keep.tgz --null -T -")
+        docker('cp', f'{self.box.name}:/out/keep.tgz', os.path.join(folder, name + '.tgz'), check=False)
+        return self.box.run("find . -type f -not -path './.git/*' -print0 | xargs -0 grep -lIZ '' | sort -z | xargs -0 sha256sum | sha256sum").stdout[:16]
+
     def stop(self):
         """End Claude Code properly, so that the session is on disk."""
         self.tmux('send-keys', '-t', 's', 'C-c')
@@ -161,6 +169,7 @@ def first_half(task, repeat, tag, half):
     try:
         turns = [s.turn(tasks.request(task, n)) for n in range(1, half + 1)]
         used = usage(s.files('/root/.claude/projects', sid + '.jsonl'))
+        s.keep(tag.split('/')[1].replace(':', '-'))
         s.stop()
         s.box.commit(tag)
     finally:
@@ -183,6 +192,7 @@ def second_half(task, tag, sid, arm, half, plugin):
             out['scores'][n] = tasks.score(tmp, task, n)
             docker('rmi', '-f', tmp, check=False)
         out['used'] = usage(s.files('/root/.claude/projects', sid + '.jsonl'))
+        out['project'] = s.keep(tmp.split('/')[1].replace(':', '-'))
         if arm == 'tidemark':
             out['receipt'] = s.files('/root/.claude/plugins/data', 'receipt.json')
             out['map'] = s.files('/root/.claude/plugins/data', 'map.json')
