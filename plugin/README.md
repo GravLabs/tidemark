@@ -1,5 +1,12 @@
 # TIDEMARK
 
+> **Development has ended (December 2026).** We tested whether the work after a compaction gets better with TIDEMARK than with Claude Code
+> alone. **It does not, measurably:** +1.3 points of 100 in coding and −1.1 in long chats, both within chance. Claude Code's own compaction does less
+> harm than we thought. The plugin still does what this page says on the Claude Code versions named below, but it gets no updates, security
+> fixes included. [How we tested, and all results](https://github.com/GravLabs/tidemark/blob/main/docs/evidence.md).
+>
+> What to do instead: write what must never be forgotten into `CLAUDE.md`. It survives every compaction.
+
 **Know what your Claude Code session forgot, and get it back.**
 
 When a long session is compacted, some of what it knew is lost, and nothing tells you what. TIDEMARK asks the session the
@@ -46,6 +53,8 @@ each in the new summary and puts back the ones that are missing, marked as not c
 
 ## Does it work?
 
+It brings back what a compaction lost, as the numbers below show. That did not make the finished work better: see [the test](https://github.com/GravLabs/tidemark/blob/main/docs/evidence.md).
+
 In our trials, the score was on average within 2 to 7 points of what the session really still knew. After deliberately
 poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and from 50 to 95 on Qwen4 35B-A3B (8-bit, run locally).
 
@@ -68,7 +77,7 @@ poor summaries, putting items back raised that from 23 to 97 on Sonnet 5.6, and 
 - **Usage recording is off by default.** If you turn it on, it keeps numbers and fixed words in a local file, never text
   from the conversation.
 
-Found a security problem? See [SECURITY.md](https://github.com/GravLabs/tidemark/blob/main/SECURITY.md).
+What to know about security: [SECURITY.md](https://github.com/GravLabs/tidemark/blob/main/SECURITY.md).
 
 ## If something goes wrong
 
@@ -80,7 +89,7 @@ Found a security problem? See [SECURITY.md](https://github.com/GravLabs/tidemark
 | "... also manages compactions" | Another plugin does the same job. Use only one of them |
 | "has not answered anything yet" | After resuming or `/clear`, send one message before `/tidemark now` |
 | "automatic starts have stopped" | Two compactions in a row failed, often because another plugin refused them. `/tidemark on` tries again |
-| Anything else | `/tidemark off` stops it from starting by itself, and then [open an issue](https://github.com/GravLabs/tidemark/issues) |
+| Anything else | `/tidemark off` stops it from starting by itself. `claude plugin uninstall tidemark@gravlabs` removes it |
 
 ## Settings
 

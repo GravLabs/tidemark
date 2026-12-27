@@ -2,10 +2,7 @@
 
 ## Report a problem
 
-Please report it privately: open the repository's **Security** tab and choose **Report a vulnerability**. Don't open a
-public issue, and don't include real conversation text or the contents of your records.
-
-Only the latest release gets fixes.
+Development ended in December 2026. There will be no more fixes, and the repository is archived, so reports cannot be sent any more.
 
 ## What to expect from TIDEMARK
 

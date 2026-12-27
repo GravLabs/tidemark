@@ -74,7 +74,8 @@ Noted while it runs:
 
 - Third task, first repeat: full was compacted once, at 479,000 tokens, the most the local model takes. It is not quite full there.
 - Third task, first repeat: with plain, one request ended with an error after many compactions in a row. The reason was not kept, since the
-  runner left out large session files (corrected since). The result counts as it is. The task gets a second repeat in every arm.
+  runner left out large session files (corrected since). The result counts as it is. A second repeat in every arm was begun and
+  given up when the chats had been decided on: it could not have changed the outcome.
 
 ## Second question: long planning and research chats
 
@@ -109,4 +110,4 @@ Both benchmarks are also reported alone, and so is each kind of question.
 
 ## Order and cost
 
-Qwen4 (local) first. Sonnet 5.6 last, only after the owner has seen the expected cost.
+Qwen4 (local) first. Sonnet 5.6 last, only after a look at the expected cost. (Not done: with nothing to gain on Qwen4, it was not worth its price.)

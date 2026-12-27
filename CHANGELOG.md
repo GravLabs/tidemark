@@ -1,5 +1,9 @@
 # Changelog
 
+## End of development, 2026-12-27
+
+No new version. A test on independent coding tasks and long chats found no meaningful benefit: [docs/evidence.md](docs/evidence.md).
+
 ## 0.1.2, 2026-12-25
 
 - **Small findings survive.** A limit you came across or a bug you left alone is what a summary drops first. TIDEMARK now

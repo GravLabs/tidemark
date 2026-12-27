@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and ideas are welcome as issues. For a larger change, open an issue first, so we can agree on it.
+Development has ended, and the repository is archived. You are welcome to fork it: the licence is MIT.
 
 ## Layout
 
